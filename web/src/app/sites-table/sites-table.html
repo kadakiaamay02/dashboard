@@ -1,0 +1,75 @@
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>Site</th><th>Status</th><th>HTTPS</th><th>DNS</th><th>Served by</th><th></th></tr>
+  </thead>
+  <tbody>
+    @for (r of rows(); track r.site.domain) {
+      <tr>
+        <td>
+          <a [href]="'https://' + r.site.domain" target="_blank" rel="noopener"><b>{{ r.site.domain }}</b></a>
+          @if (r.site.deploy_command) { <div class="host">$ {{ r.site.deploy_command }}</div> }
+        </td>
+        <td>
+          @if (!r.s) {
+            <span class="pill">checking…</span>
+          } @else if (r.code) {
+            <span class="pill" [class]="r.code < 400 ? 'ok' : 'bad'">{{ r.code }}</span> <span class="meta">{{ r.ms }} ms</span>
+          } @else {
+            <span class="pill bad">down</span> <span class="meta err" [title]="r.error">{{ r.error }}</span>
+          }
+        </td>
+        <td>
+          @if (r.s) {
+            @if (r.s.cert.days != null) {
+              <span class="pill" [class]="certClass(r.s.cert.days)">{{ r.s.cert.days }} days</span>
+            } @else {
+              <span class="pill bad" [title]="r.s.cert.error">none</span>
+            }
+          }
+        </td>
+        <td>
+          @if (r.s) {
+            @if (r.s.dns_ok) { <span class="pill ok">✓ here</span> }
+            @else { <span class="pill warn" [title]="r.s.dns.join(', ')">{{ r.s.dns.length ? 'elsewhere' : 'no record' }}</span> }
+          }
+        </td>
+        <td class="mono">{{ r.piName }}</td>
+        <td class="right">
+          @if (r.s && r.s.cert.days == null) {
+            <button class="btn small" (click)="https(r.site.domain)">Get HTTPS</button>
+          }
+          <button class="btn small primary" [disabled]="r.busy" (click)="deploy(r.site.domain)">
+            @if (r.busy) { <span class="spin"></span> } @else { Deploy }
+          </button>
+          <span class="menu" [class.open]="menuFor() === r.site.domain">
+            <button class="btn small" (click)="toggleMenu($event, r.site.domain)" aria-label="More">⋯</button>
+            <span class="menu-list"><button (click)="remove(r.site.domain)">Remove from dashboard</button></span>
+          </span>
+        </td>
+      </tr>
+    }
+    @if (apiRow(); as a) {
+      <tr>
+        <td>
+          <a [href]="a.url" target="_blank" rel="noopener"><b>{{ a.name }}</b></a>
+          <div class="host">{{ a.url }}</div>
+        </td>
+        <td>
+          @if (!a.s) { <span class="pill">checking…</span> }
+          @else if (a.s.code) { <span class="pill" [class]="a.s.code < 400 ? 'ok' : 'bad'">{{ a.s.code }}</span> <span class="meta">{{ a.s.ms }} ms</span> }
+          @else { <span class="pill bad">down</span> <span class="meta err" [title]="a.s.error">{{ a.s.error }}</span> }
+        </td>
+        <td></td><td></td>
+        <td class="mono">{{ a.pi?.name }}</td>
+        <td class="right">
+          @if (a.pi) { <button class="btn small" (click)="deployApi(a.pi.id)">Deploy API</button> }
+        </td>
+      </tr>
+    }
+    @if (!rows().length && !apiRow()) {
+      <tr><td colspan="6" class="empty">No websites yet.</td></tr>
+    }
+  </tbody>
+</table>
+</div>

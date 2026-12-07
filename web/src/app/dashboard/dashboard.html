@@ -1,0 +1,33 @@
+<header>
+  <div class="logo"><i></i>Pi Dashboard</div>
+  <span class="meta">{{ checked() }}</span>
+  <span class="spacer"></span>
+  @if (state()?.status?.public_ips?.length) {
+    <span class="meta hide-sm">public IP {{ state()?.status?.public_ips?.join(', ') }}</span>
+  }
+  <button class="btn" [disabled]="refreshing()" (click)="refresh()">{{ refreshing() ? 'Checking…' : 'Refresh' }}</button>
+  <button class="btn primary" [disabled]="!state()" (click)="openAddSite()">+ Add website</button>
+  <button class="btn ghost" (click)="logout()" [title]="'Signed in as ' + (state()?.user ?? '')">Sign out</button>
+</header>
+
+<main class="page" [class.console-open]="jobs.open()">
+  @if (state(); as st) {
+    <h2>Raspberry Pis <span class="count">{{ st.config.pis.length }}</span></h2>
+    <div class="grid">
+      @for (pi of st.config.pis; track pi.id) {
+        <app-pi-card [pi]="pi" [status]="st.status.pis[pi.id]" [busy]="busyTargets().has(pi.name)" (edit)="openEdit($event)" />
+      }
+    </div>
+
+    <h2>Websites &amp; API <span class="count">{{ st.config.sites.length }}</span></h2>
+    <app-sites-table />
+  } @else {
+    <div class="empty">Loading…</div>
+  }
+</main>
+
+@if (toast.message(); as m) { <div class="toast">{{ m }}</div> }
+
+<app-console />
+<app-add-site />
+<app-edit-pi />

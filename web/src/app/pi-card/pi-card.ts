@@ -1,0 +1,73 @@
+import { Component, HostListener, computed, inject, input, output, signal } from '@angular/core';
+import { Api } from '../api.service';
+import { level, throttleText, uptime } from '../format';
+import { Jobs } from '../jobs.service';
+import { Pi, PiStatus } from '../models';
+import { Toast } from '../toast.service';
+
+@Component({
+  selector: 'app-pi-card',
+  templateUrl: './pi-card.html',
+})
+export class PiCard {
+  private api = inject(Api);
+  private jobs = inject(Jobs);
+  private toast = inject(Toast);
+
+  readonly pi = input.required<Pi>();
+  readonly status = input<PiStatus | undefined>();
+  readonly busy = input(false);
+  readonly edit = output<Pi>();
+
+  readonly menuOpen = signal(false);
+  protected readonly uptime = uptime;
+  protected readonly level = level;
+
+  readonly services = computed(() => Object.entries(this.status()?.services ?? {}));
+  readonly power = computed(() => throttleText(this.status()?.throttled));
+  readonly model = computed(() => (this.status()?.model || '').replace('Raspberry Pi ', 'Pi '));
+  readonly loadPct = computed(() => {
+    const s = this.status();
+    return s?.load && s.cpus ? Math.round((100 * s.load[0]) / s.cpus) : null;
+  });
+  readonly health = computed<'ok' | 'warn' | 'bad' | ''>(() => {
+    const s = this.status();
+    if (!s) return '';
+    if (!s.online) return 'bad';
+    const failing = this.services().some(([, v]) => v.state !== 'active');
+    return failing || this.power() || (s.temp_c ?? 0) >= 75 || (s.disk_used_pct ?? 0) >= 90 ? 'warn' : 'ok';
+  });
+
+  @HostListener('document:click')
+  closeMenu() { this.menuOpen.set(false); }
+
+  toggleMenu(ev: Event) {
+    ev.stopPropagation();
+    this.menuOpen.update((v) => !v);
+  }
+
+  private async run(p: Promise<{ id: string }>) {
+    try { this.jobs.watch(await p); this.api.load(); } catch (e) { this.toast.show(e); }
+  }
+
+  deploy() {
+    const pi = this.pi();
+    if (confirm(`Deploy on ${pi.name}?\n\n$ ${pi.deploy}`)) this.run(this.api.deployPi(pi.id));
+  }
+  service(name: string, action: 'restart' | 'logs') {
+    if (action === 'restart' && !confirm(`Restart ${name} on ${this.pi().name}?`)) return;
+    this.run(this.api.service(this.pi().id, name, action));
+  }
+  command(which: string) {
+    this.menuOpen.set(false);
+    if (which === 'reboot') {
+      const pi = this.pi();
+      if (!confirm(`Reboot ${pi.name} (${pi.host})?\n\nEverything it runs will be down for about a minute.`)) return;
+    }
+    this.run(this.api.command(this.pi().id, which));
+  }
+  openSettings() {
+    this.menuOpen.set(false);
+    this.edit.emit(this.pi());
+  }
+}

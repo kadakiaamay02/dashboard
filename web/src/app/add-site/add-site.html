@@ -1,0 +1,56 @@
+<dialog #dlg>
+  <form (ngSubmit)="submit()">
+    <div class="dlg-h">Add a website</div>
+    <div class="dlg-b">
+      <div class="seg">
+        <button type="button" [class.on]="mode() === 'new'" (click)="mode.set('new')">Set up a new site</button>
+        <button type="button" [class.on]="mode() === 'existing'" (click)="mode.set('existing')">Track a site that's already live</button>
+      </div>
+
+      <label for="f_domain">Domain</label>
+      <input id="f_domain" name="domain" [(ngModel)]="form.domain" placeholder="example.com" autocomplete="off" required>
+
+      @if (mode() === 'new') {
+        <div class="row">
+          <div>
+            <label for="f_kind">What is it?</label>
+            <select id="f_kind" name="kind" [(ngModel)]="form.kind">
+              <option value="angular">Angular app (built with ng build)</option>
+              <option value="static">Static HTML files</option>
+              <option value="proxy">App on a local port (Flask, Node…)</option>
+            </select>
+          </div>
+          @if (form.kind === 'proxy') {
+            <div class="narrow"><label for="f_port">Local port</label><input id="f_port" name="port" [(ngModel)]="form.port" placeholder="3000"></div>
+          }
+        </div>
+        <label for="f_repo">GitHub repo <span class="faint">(optional, cloned to ~/&lt;domain&gt; on the Pi)</span></label>
+        <input id="f_repo" name="repo" [(ngModel)]="form.repo" placeholder="https://github.com/kadakiaamay02/example.git">
+        <div class="row">
+          <div><label for="f_branch">Branch</label><input id="f_branch" name="branch" [(ngModel)]="form.branch"></div>
+          <div><label for="f_notify">Email on each deploy <span class="faint">(optional)</span></label><input id="f_notify" name="notify" [(ngModel)]="form.notify" placeholder="you@gmail.com"></div>
+        </div>
+        <label class="check"><input type="checkbox" name="www" [(ngModel)]="form.www"> Also serve www.{{ bareDomain() }}</label>
+        <label class="check"><input type="checkbox" name="https" [(ngModel)]="form.https"> Get a free HTTPS certificate (Let's Encrypt)</label>
+        <div class="hint">
+          Before you start: at your registrar, add an <b>A record</b> for <code>&#64;</code> and <code>www</code> pointing to
+          <code>{{ publicIp() }}</code>. If DNS isn't ready yet, the site is still created and you can press <b>Get HTTPS</b> later.
+        </div>
+      } @else {
+        <label for="f_cmd">Custom deploy command <span class="faint">(optional; empty = the standard ~/&lt;domain&gt; → /var/www layout)</span></label>
+        <input id="f_cmd" name="deploy_command" [(ngModel)]="form.deploy_command" placeholder="cd ~/mysite && ./deploy.sh" class="mono-input">
+      }
+
+      <label for="f_pi">Hosted on</label>
+      <select id="f_pi" name="pi" [(ngModel)]="form.pi">
+        @for (p of pis(); track p.id) { <option [value]="p.id">{{ p.name }} ({{ p.host }})</option> }
+      </select>
+    </div>
+    <div class="dlg-f">
+      <button class="btn" type="button" (click)="close()">Cancel</button>
+      <button class="btn primary" type="submit" [disabled]="saving() || !form.domain.trim()">
+        {{ mode() === 'new' ? 'Set it up' : 'Add to dashboard' }}
+      </button>
+    </div>
+  </form>
+</dialog>

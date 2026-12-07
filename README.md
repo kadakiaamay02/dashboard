@@ -1,96 +1,123 @@
 # Pi Dashboard
 
-One page on your PC for your three Raspberry Pis and the websites they host:
+An Angular app, hosted on your web Pi at its own domain, for your three Raspberry Pis and the websites they host:
 
-- **See every Pi at a glance:** online or not, temperature, load, memory, disk, uptime, pending updates, power warnings, and the state of each service (`nfc-alarm`, `matrix`…).
-- **Deploy with one button.** It runs the Pi's deploy command over SSH, and the output streams live into the console at the bottom.
-- **Add a new website from a form.** No scripting: web root, nginx/Apache/Caddy config, git clone, first build and HTTPS certificate are all done for you.
-- **Watch the websites and the API:** HTTP status, response time, days left on the HTTPS certificate, and whether DNS points at your Pi.
+- **Every Pi at a glance:** online or not, temperature, load, memory, disk, uptime, pending updates, power warnings, and each service's state (`nfc-alarm`, `matrix`…) with buttons for its logs and a restart.
+- **Deploy with one button.** It runs the Pi's deploy command, and the output streams live into the console at the bottom.
+- **Add a new website from a form.** The web server config, git clone, build and HTTPS certificate are all done for you.
+- **Websites and the API:** status, response time, days left on the HTTPS certificate, and whether DNS points at your Pi.
+- **Sign-in:** a password plus a 6-digit code from an authenticator app. Every action is written to an audit log.
 
-It runs on your PC and only answers to `localhost`. Nothing is installed on the Pis: the helper scripts in `remote/` are sent over SSH each time they run.
+```
+browser ──https──▶ nginx on the web Pi ─┬─ /        Angular app (web/, built into /var/www/<domain>)
+                                        └─ /api/    pi-dashboard service (server/, localhost:8765 only)
+                                                        │ ssh
+                                     ┌──────────────────┼──────────────────┐
+                                  web Pi             NFC Pi           matrix Pi
+```
 
-## Start it
+## Put it online
+
+**1. Get a domain and point it at your home.** At your registrar, add an **A record** for the domain (or a subdomain like `dash`) pointing to the same public IP as `amaypy.duckdns.org`. Ports 80 and 443 already reach the web Pi, because your other sites use them.
+
+> A subdomain of a domain you already own, such as `dash.amaykadakia.com`, works too and costs nothing.
+
+**2. Push this repo to GitHub** from your PC:
 
 ```powershell
 cd C:\Users\amayk\code\dashboard
-.\setup-ssh-keys.ps1        # one time only: asks for each Pi's password once
-.\start-dashboard.ps1       # opens http://localhost:8765
+git add -A
+git add --chmod=+x deploy.sh deploy/install.sh server/remote/add-site.sh server/remote/site-deploy.sh
+git commit -m "Pi Dashboard"
+git push
 ```
 
-The first start creates `config.json` from `config.example.json`, which already has your three Pis and websites. `config.json` is git-ignored, so your edits stay local.
+**3. Install it on the web Pi.** SSH in and run the installer. It asks questions, so use a real terminal:
 
-## Check these on first run
+```bash
+git clone https://github.com/kadakiaamay02/dashboard.git ~/dashboard
+cd ~/dashboard && bash deploy/install.sh --domain dash.example.com --email amaykadakia@gmail.com
+```
 
-Open **⋯ → Settings…** on a Pi card to change any of these. Changes save to `config.json`.
+The installer goes through these steps (it's safe to run again):
+
+1. Sets up Python for the API.
+2. Creates your login. It shows a QR code: scan it with Google Authenticator, 1Password, Authy or similar, and type the code it shows.
+3. Gives the web Pi an SSH key and copies it to the other two Pis. It asks each Pi's password once.
+4. Starts the API as the `pi-dashboard` service. It listens on localhost only and starts on boot.
+5. Sets up nginx for the domain, gets the HTTPS certificate, and builds and publishes the app.
+
+Then open `https://your-domain` and sign in.
+
+If DNS wasn't pointing at the Pi yet, the site still goes up on plain http. Press **Get HTTPS** on its row once DNS has updated.
+
+## Check these on first sign-in
+
+On a Pi's card, open **⋯ → Settings…** to change any of these:
 
 | Pi | What to check |
 | --- | --- |
-| **LED matrix** | Its host is `matrix.local`. If the card says the hostname wasn't found, put its IP address in instead. |
-| **Web server** | The deploy command is a guess (`cd ~/Unifi-API && ./deploy.sh`). Set it to whatever you run to update the API. Add the API's service name to *Services to watch* if it runs under systemd. |
+| **LED matrix** | Its host is `matrix.local`. If the card says the Pi didn't answer, put in its IP address and run `ssh-copy-id laezy@<ip>` on the web Pi. |
+| **Web server** | The deploy command is a guess (`cd ~/Unifi-API && ./deploy.sh`). Set it to what you run to update the API, and add the API's service name under *Services to watch*. |
 | **LED matrix** | The deploy command is a guess too (`cd ~/display && ./deploy.sh`). |
-| **NFC alarm** | Already matches your `deploy.sh`. |
 
-Only three of your four sites are listed. Add the fourth with **+ Add website → Track a site that's already live**.
+The installer adds the dashboard itself to the websites list. Add your fourth site with **+ Add website → Track a site that's already live**.
 
-## Deploying
+## Updating the dashboard
 
-- **A Pi:** press **Deploy** on its card. You'll see the exact command first. While a deploy runs, the button is locked so two deploys can't overlap.
-- **A website:** press **Deploy** on its row. It runs `remote/site-deploy.sh`, which:
-  1. pulls the latest code in `~/<domain>` on the Pi
-  2. runs `npm ci` only if `package.json` changed, then `ng build --configuration production`
-  3. publishes to `/var/www/<domain>/public_html` in one swap, so visitors never see a half-copied site
-  4. checks the site answers, and puts the previous version back if it doesn't
+Push to GitHub, then press **Deploy** on the dashboard's own row. You can also run `bash ~/dashboard/deploy.sh` on the Pi. A deploy:
 
-  A failed build leaves the live site untouched. Edits made directly on the Pi block the deploy, so they can't be overwritten.
+- pulls and rebuilds the Angular app, and publishes it without downtime
+- updates Python packages if `server/requirements.txt` changed
+- restarts the API if anything in `server/` changed; the page reconnects by itself
 
-  If a site already has its own deploy script (like the one for shivanishaha.com that emails you), use **Track a site that's already live** and enter that script as the custom deploy command.
+## Login and security
 
-Every action is saved as a text file in `logs/`.
+| Task | Command (on the web Pi, in `~/dashboard/server`) |
+| --- | --- |
+| Change password | `.venv/bin/python manage.py password` |
+| New phone / authenticator | `.venv/bin/python manage.py 2fa` |
+| See who did what | `cat logs/audit.log` |
 
-## Adding a new website
+These also sign out every browser.
 
-1. **Point the domain at your Pi first.** At your registrar, add an **A record** for `@` and one for `www`, both pointing to your public IP. The dashboard header shows this IP, read from `amaypy.duckdns.org`.
+- The API runs on `127.0.0.1` and is reachable only through nginx. It refuses to answer for any domain but its own.
+- After 5 wrong sign-ins from one address, that address is locked out for 15 minutes. Each authenticator code works only once.
+- The session cookie is HTTPS-only, HttpOnly and SameSite=Strict, and changes need a header other sites can't send. A page you visit elsewhere can't trigger a deploy or a reboot.
+- Sessions last 12 hours. Search engines are asked not to index the site.
+- `server/config.json`, `server/auth.json` and `server/logs/` are git-ignored and stay on the Pi.
+
+## Adding a website
+
+1. At your registrar, point `@` and `www` at your public IP. The dashboard's add form shows it.
 2. Press **+ Add website**, enter the domain, choose what it is (Angular app, static HTML, or an app on a local port), and optionally paste the GitHub repo.
-3. Press **Set it up**. On the web Pi, `remote/add-site.sh` then:
-   - clones the repo to `~/<domain>`
-   - creates `/var/www/<domain>/public_html` with a "coming soon" page
-   - writes the web server config for whichever server you run (nginx, Apache or Caddy), with deep-link support for Angular routes and hidden files like `.git` blocked
-   - tests the config before reloading; if the server rejects it, the config is removed again so your other sites can't go down
-   - gets a Let's Encrypt certificate and turns on the http→https redirect (it installs certbot the first time if needed)
-   - runs the first build and deploy
+3. Press **Set it up**. On the web Pi, `server/remote/add-site.sh` then:
+   - clones the repo
+   - creates `/var/www/<domain>/public_html`
+   - writes the nginx config (Apache and Caddy work too) and tests it before reloading; a rejected config is removed again, so your other sites can't go down
+   - gets the HTTPS certificate
+   - runs the first build
 
-If DNS isn't pointing at the Pi yet, the site is still created on plain http. Press **Get HTTPS** on its row once DNS is ready.
+Site deploys run `server/remote/site-deploy.sh`. It pulls the code, runs `npm ci` only when `package.json` changed, builds, publishes in one swap, and checks the site answers. A failed build leaves the live site untouched.
 
-**Private repos:** the Pi clones with its own GitHub access. If cloning fails, add a deploy key for that repo on the Pi.
+## Working on it locally
 
-## Requirements on the Pis
+You need Node and Python on your PC.
 
-- SSH enabled, and your PC's key added (`setup-ssh-keys.ps1` does this).
-- Passwordless `sudo` for your user. This is the Raspberry Pi OS default, and restarts, deploys and site setup need it.
-- `python3`, which Raspberry Pi OS includes, for the status checks.
-- On the web Pi: Node/npm for Angular builds. Node installed with nvm is picked up automatically.
+```powershell
+cd server; python -m venv .venv; .venv\Scripts\pip install flask qrcode
+.venv\Scripts\python manage.py setup      # a local login, stored in server\auth.json
+.venv\Scripts\python app.py               # API on http://localhost:8765
+cd ..\web; npm install; npm start         # app on http://localhost:4200, /api is forwarded to the API
+```
 
-## How it's built
+## Files
 
-| File | What it does |
+| Path | What it is |
 | --- | --- |
-| `app.py` | Flask server: status polling every 30 s, actions, live output streaming |
-| `static/index.html` | The dashboard page |
-| `remote/status.py` | Runs on a Pi and reports its health as JSON |
-| `remote/add-site.sh` | Sets up a new domain on the web Pi |
-| `remote/site-deploy.sh` | Pulls, builds and publishes one website |
-| `config.example.json` | Your Pis and sites, copied to `config.json` on first run |
-
-**Safety:** the server listens on `127.0.0.1` only and rejects requests whose `Host` isn't localhost. Every action needs a header that other websites can't send, so a page you visit can't trigger a deploy or a reboot. Domains, branches, service names and links are validated, and every argument sent to a Pi is shell-quoted.
-
-## Troubleshooting
-
-| The card says | Fix |
-| --- | --- |
-| SSH key not accepted | Run `.\setup-ssh-keys.ps1 <pi-id>` |
-| Pi didn't answer | The Pi is off or on another network. Check its IP in UniFi. |
-| Hostname not found | Use the IP address instead of a `.local` name |
-| This user needs passwordless sudo | On the Pi: `echo "$USER ALL=(ALL) NOPASSWD: ALL" \| sudo tee /etc/sudoers.d/010_$USER` |
-| Site **DNS: elsewhere** | The domain's A record points somewhere other than your public IP |
-
-Use another port with `$env:DASHBOARD_PORT=9000; .\start-dashboard.ps1`.
+| `web/` | The Angular app: `pi-card`, `sites-table`, `console`, `add-site`, `edit-pi`, `login` |
+| `server/app.py` | The API: status polling every 30 s, actions, live output streaming |
+| `server/auth.py`, `server/manage.py` | Password and authenticator login |
+| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `add-site.sh`, `site-deploy.sh` |
+| `deploy/install.sh` | One-time install on the web Pi |
+| `deploy.sh` | Updates the dashboard itself |

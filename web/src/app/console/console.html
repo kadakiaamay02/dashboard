@@ -1,0 +1,27 @@
+@let cur = jobs.current();
+<section class="console" [class.open]="jobs.open()">
+  <div class="con-head" (click)="toggle()">
+    @if (cur?.running) { <span class="spin"></span> }
+    @else if (cur?.rc === 0) { <span class="green">✓</span> }
+    @else if (cur && cur.rc != null) { <span class="red">✗</span> }
+    <span class="t">{{ cur?.title || 'Console' }}</span>
+    @if (cur?.target) { <span class="meta">· {{ cur?.target }}</span> }
+    <span class="spacer"></span>
+    <span class="meta">{{ jobs.open() ? '▼ hide' : '▲ show' }}</span>
+  </div>
+  <div class="con-body">
+    <pre #out class="out">@if (!cur) {<span class="cmd">Output from deploys and other actions appears here.</span>}@for (l of jobs.lines(); track $index) {<span [class]="l.kind">{{ l.text }}</span>
+}</pre>
+    <div class="history">
+      @for (j of api.state()?.jobs ?? []; track j.id) {
+        <button [class.sel]="j.id === cur?.id" (click)="jobs.watch(j)">
+          @if (j.running) { <span class="spin"></span> } @else if (j.rc === 0) { <span class="green">✓</span> } @else { <span class="red">✗</span> }
+          {{ j.title }}
+          <small>{{ j.target }} · {{ ago(j.started) }}</small>
+        </button>
+      } @empty {
+        <div class="empty">No actions yet</div>
+      }
+    </div>
+  </div>
+</section>

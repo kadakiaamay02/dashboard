@@ -1,0 +1,92 @@
+@let s = status();
+<div class="card" [class.off]="s && !s.online">
+  <div class="top">
+    <span class="dot" [class]="health()"></span>
+    <div class="grow">
+      <div class="title">{{ pi().name }}</div>
+      <div class="sub">{{ pi().role }}@if (model()) { · {{ model() }} }</div>
+      <div class="host">
+        {{ pi().user }}&#64;{{ pi().host }}
+        @if (s?.online && s?.hostname) { · {{ s?.hostname }} }
+        @if (s?.ssh_ms) { · {{ s?.ssh_ms }} ms }
+      </div>
+    </div>
+    <div class="menu" [class.open]="menuOpen()">
+      <button class="btn small" (click)="toggleMenu($event)" aria-label="More actions">⋯</button>
+      <div class="menu-list" (click)="$event.stopPropagation()">
+        <button (click)="command('deploylog')">Deploy history</button>
+        <button (click)="command('failed')">Failed services</button>
+        <button (click)="command('top')">Top processes</button>
+        <button (click)="command('disk')">Disk usage</button>
+        <button (click)="command('updates')">Pending updates</button>
+        <hr>
+        <button (click)="openSettings()">Settings…</button>
+        <button class="danger" (click)="command('reboot')">Reboot…</button>
+      </div>
+    </div>
+  </div>
+
+  @if (!s) {
+    <div class="note">Checking…</div>
+  } @else if (s.online) {
+    <div class="stats">
+      <div class="stat">
+        <b>{{ s.temp_c != null ? s.temp_c + '°' : '–' }}</b><span>Temp</span>
+        @if (s.temp_c != null) { <div class="bar"><i [class]="level(s.temp_c)" [style.width.%]="s.temp_c"></i></div> }
+      </div>
+      <div class="stat">
+        <b>{{ s.load ? s.load[0].toFixed(2) : '–' }}</b><span>Load</span>
+        @if (loadPct() != null) { <div class="bar"><i [class]="level(loadPct())" [style.width.%]="loadPct()"></i></div> }
+      </div>
+      <div class="stat">
+        <b>{{ s.mem_used_pct != null ? s.mem_used_pct + '%' : '–' }}</b><span>Memory</span>
+        <div class="bar"><i [class]="level(s.mem_used_pct)" [style.width.%]="s.mem_used_pct"></i></div>
+      </div>
+      <div class="stat">
+        <b>{{ s.disk_used_pct }}%</b><span>Disk</span>
+        <div class="bar"><i [class]="level(s.disk_used_pct)" [style.width.%]="s.disk_used_pct"></i></div>
+      </div>
+    </div>
+    <div class="note">
+      Up {{ uptime(s.uptime_s) }} · {{ s.os }}
+      @if (s.updates) { · <span class="amber">{{ s.updates }} updates</span> }
+      @if (s.webserver) { · serving with <b>{{ s.webserver }}</b> }
+    </div>
+    @if (power()) {
+      <div class="note warn">⚡ Power: {{ power() }}. Use the official power supply.</div>
+    }
+    @if (services().length) {
+      <div class="chips">
+        @for (svc of services(); track svc[0]) {
+          <span class="chip" [title]="svc[1].state + (svc[1].since ? ' since ' + svc[1].since : '')">
+            <span class="s" [class]="svc[1].state"></span>{{ svc[0] }}
+            <button title="Show logs" (click)="service(svc[0], 'logs')">logs</button>
+            <button title="Restart" (click)="service(svc[0], 'restart')">↻</button>
+          </span>
+        }
+      </div>
+    }
+    @if (s.last_deploy) {
+      <div class="note">Last deploy: <code>{{ s.last_deploy }}</code></div>
+    }
+  } @else {
+    <div class="note bad spaced">Offline: {{ s.error || 'no answer' }}</div>
+  }
+
+  @if (pi().links.length) {
+    <div class="note">
+      @for (l of pi().links; track l.url) {
+        <a [href]="l.url" target="_blank" rel="noopener">{{ l.label || l.url }} ↗</a>&nbsp;&nbsp;
+      }
+    </div>
+  }
+
+  <div class="actions">
+    <button class="btn primary" [disabled]="busy() || !pi().deploy" (click)="deploy()">
+      @if (busy()) { <span class="spin"></span> Running… } @else { Deploy }
+    </button>
+    <span class="cmd" [title]="pi().deploy">
+      {{ pi().deploy ? '$ ' + pi().deploy : 'No deploy command set (⋯ → Settings)' }}
+    </span>
+  </div>
+</div>
