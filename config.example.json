@@ -1,0 +1,59 @@
+{
+  "public_host": "amaypy.duckdns.org",
+  "letsencrypt_email": "amaykadakia@gmail.com",
+  "web_pi": "server",
+  "ssh": {
+    "binary": "ssh",
+    "key": "",
+    "connect_timeout": 6
+  },
+  "api": {
+    "name": "UniFi API",
+    "url": "https://amaypy.duckdns.org/matrix-data",
+    "pi": "server"
+  },
+  "pis": [
+    {
+      "id": "server",
+      "name": "Web server",
+      "role": "Pi 500 · websites + API",
+      "host": "192.168.5.153",
+      "user": "laezy",
+      "port": null,
+      "services": [],
+      "deploy": "cd ~/Unifi-API && ./deploy.sh",
+      "links": [
+        { "label": "API", "url": "https://amaypy.duckdns.org/matrix-data" }
+      ]
+    },
+    {
+      "id": "nfc",
+      "name": "NFC alarm",
+      "role": "Pi 3B · tap-to-arm panel",
+      "host": "192.168.1.83",
+      "user": "laezy",
+      "port": null,
+      "services": ["nfc-alarm", "nfc-web"],
+      "deploy": "cd ~ && ./deploy.sh",
+      "links": [
+        { "label": "Tag manager", "url": "http://192.168.1.83:8000" }
+      ]
+    },
+    {
+      "id": "matrix",
+      "name": "LED matrix",
+      "role": "Flight radar display",
+      "host": "matrix.local",
+      "user": "laezy",
+      "port": null,
+      "services": ["matrix"],
+      "deploy": "cd ~/display && ./deploy.sh",
+      "links": []
+    }
+  ],
+  "sites": [
+    { "domain": "amaykadakia.com", "pi": "server" },
+    { "domain": "shivanishaha.com", "pi": "server" },
+    { "domain": "eshakadakia.com", "pi": "server" }
+  ]
+}

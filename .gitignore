@@ -1,0 +1,6 @@
+# your own settings and history (created on first run)
+config.json
+config.tmp
+logs/
+.venv/
+__pycache__/
