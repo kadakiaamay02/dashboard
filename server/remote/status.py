@@ -68,9 +68,27 @@ for line in read("/etc/os-release").splitlines():
 info["os"] = os_name
 info["ip"] = sh("hostname -I").split()[:2]
 
-# Pending package updates (cached apt lists only; never runs apt update)
-upd = sh("apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -c '^Inst '", timeout=15)
-info["updates"] = int(upd) if upd.isdigit() else None
+# Pending package updates. Working this out takes seconds of CPU (a lot on a Pi Zero), so it is
+# done at most once an hour and remembered in ~/.cache. Never runs apt update itself.
+def pending_updates():
+    cache = os.path.expanduser("~/.cache/pi-dashboard-updates")
+    try:
+        if time.time() - os.path.getmtime(cache) < 3600:
+            return json.loads(read(cache))
+    except (OSError, ValueError):
+        pass
+    out = sh("nice -n 19 apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -c '^Inst '", timeout=60)
+    value = int(out) if out.isdigit() else None
+    try:
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        with open(cache, "w") as f:
+            json.dump(value, f)
+    except OSError:
+        pass
+    return value
+
+
+info["updates"] = pending_updates()
 
 services = {}
 for svc in sys.argv[1:]:
