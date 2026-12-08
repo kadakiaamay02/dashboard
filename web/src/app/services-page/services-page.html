@@ -1,0 +1,66 @@
+<header class="sub-header">
+  <a class="btn small ghost" routerLink="/" title="Back to the dashboard">←</a>
+  <div class="grow">
+    <div class="title">{{ pi()?.name ?? piId }} · Services</div>
+    <div class="host">
+      {{ counts().running }} running
+      @if (counts().failed) { · <span class="red">{{ counts().failed }} failed</span> }
+      · {{ counts().all }} installed
+    </div>
+  </div>
+  <button class="btn small" [disabled]="loading()" (click)="reload()">{{ loading() ? 'Loading…' : 'Refresh' }}</button>
+</header>
+
+<main class="page narrow-page" [class.console-open]="jobs.open()">
+  <div class="toolbar">
+    <input class="search" type="search" placeholder="Find a service…" [ngModel]="filter()" (ngModelChange)="filter.set($event)">
+    <div class="seg small-seg">
+      <button type="button" [class.on]="view() === 'running'" (click)="view.set('running')">Running</button>
+      <button type="button" [class.on]="view() === 'problems'" (click)="view.set('problems')">Failed</button>
+      <button type="button" [class.on]="view() === 'all'" (click)="view.set('all')">All</button>
+    </div>
+  </div>
+
+  @if (error()) { <div class="note bad">{{ error() }}</div> }
+
+  <div class="svc-list">
+    @for (s of shown(); track s.name) {
+      <div class="svc-row">
+        <span class="dot" [class]="stateClass(s)"></span>
+        <div class="grow svc-main">
+          <div class="svc-name">
+            {{ s.name }}
+            <button class="star" [class.on]="watched().has(s.name)" (click)="toggleWatch(s)"
+                    [title]="watched().has(s.name) ? 'Shown on the Pi card (click to remove)' : 'Show on the Pi card'">★</button>
+          </div>
+          @if (s.description) { <div class="sub">{{ s.description }}</div> }
+        </div>
+        <div class="svc-state">
+          <span class="pill" [class]="stateClass(s)">{{ stateLabel(s) }}</span>
+          @if (canToggleBoot(s)) {
+            <button class="pill boot" [class.ok]="s.enabled === 'enabled'" [disabled]="busy()"
+                    (click)="act(s, s.enabled === 'enabled' ? 'disable' : 'enable')"
+                    [title]="s.enabled === 'enabled' ? 'Starts at boot. Click to stop that.' : 'Doesn’t start at boot. Click to change.'">
+              {{ s.enabled === 'enabled' ? 'at boot ✓' : 'not at boot' }}
+            </button>
+          } @else if (s.enabled) {
+            <span class="pill faint-pill" [title]="'systemd: ' + s.enabled">{{ s.enabled }}</span>
+          }
+        </div>
+        <div class="svc-actions">
+          <a class="btn small" routerLink="/term" [queryParams]="{ pi: piId, service: s.name }" title="Follow the log live">Logs</a>
+          @if (s.active === 'active') {
+            <button class="btn small" [disabled]="busy()" (click)="act(s, 'restart')">Restart</button>
+            <button class="btn small" [disabled]="busy()" (click)="act(s, 'stop')">Stop</button>
+          } @else {
+            <button class="btn small primary" [disabled]="busy() || s.load === 'masked'" (click)="act(s, 'start')">Start</button>
+          }
+        </div>
+      </div>
+    } @empty {
+      @if (!loading()) { <div class="empty">{{ filter() ? 'No service matches “' + filter() + '”.' : view() === 'problems' ? 'Nothing has failed. 🎉' : 'No services.' }}</div> }
+    }
+  </div>
+</main>
+
+<app-console />

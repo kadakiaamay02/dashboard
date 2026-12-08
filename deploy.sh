@@ -19,6 +19,14 @@ bash "$SERVER/remote/site-deploy.sh" "$DOMAIN"
 NEW="$(git -C "$REPO" rev-parse HEAD)"
 CHANGED="$(git -C "$REPO" diff --name-only "$OLD" "$NEW")"
 
+# Older installs ran the API with 16 threads; open terminals and live logs each keep one busy.
+UNIT=/etc/systemd/system/pi-dashboard.service
+if [ -f "$UNIT" ] && grep -q -- '--threads 16 ' "$UNIT"; then
+  echo "==> Giving the API more threads (for terminals and live logs)"
+  sudo sed -i 's/--threads 16 /--threads 32 /' "$UNIT" && sudo systemctl daemon-reload && FORCE_RESTART=1
+  echo "  ✓ Done"
+fi
+
 if grep -q '^server/requirements.txt$' <<<"$CHANGED"; then
   echo "==> Updating the API's Python packages"
   "$SERVER/.venv/bin/python" -m pip install --quiet --disable-pip-version-check -r "$SERVER/requirements.txt"

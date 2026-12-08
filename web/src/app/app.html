@@ -1,4 +1,5 @@
 <router-outlet />
+@if (toast.message(); as m) { <div class="toast" role="alert" (click)="toast.message.set(null)">{{ m }}</div> }
 @if (updateReady()) {
   <div class="update-bar">
     A new version of the dashboard is ready.

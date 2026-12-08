@@ -49,6 +49,7 @@ export interface PiStatus {
   services?: Record<string, ServiceState>;
   webserver?: string | null;
   last_deploy?: string | null;
+  reboot_needed?: boolean;
   ssh_ms?: number;
 }
 
@@ -104,3 +105,64 @@ export interface AddSiteRequest {
   https?: boolean;
   deploy_command?: string;
 }
+
+export interface TermSession {
+  id: string;
+  title: string;
+  target: string;
+  interactive: boolean;
+  started: number;
+  running: boolean;
+  exit_code: number | null;
+}
+
+export interface ServiceInfo {
+  name: string;
+  description: string;
+  load: string;          // loaded / not-found / masked
+  active: string;        // active / inactive / failed / activating
+  sub: string;           // running / exited / dead ...
+  enabled: string;       // enabled / disabled / static / masked / indirect ...
+}
+
+export interface FileEntry {
+  name: string;
+  type: 'file' | 'dir' | 'link' | 'other';
+  linkToDir: boolean;
+  size: number;
+  mtime: number;
+  mode: string;
+  owner: string;
+  group: string;
+}
+export interface FileList { path: string; parent: string | null; home: string; writable: boolean; entries: FileEntry[]; truncated: boolean; }
+export interface FileRead extends FileEntry { path: string; writable: boolean; content?: string; binary?: boolean; tooBig?: boolean; }
+export interface FileBackup { name: string; size: number; mtime: number; }
+
+/** What the web Pi knows about one site (from remote/site.py). */
+export interface SiteInfo {
+  domain: string;
+  webserver: string | null;
+  configs: { path: string; enabled: boolean; ssl: boolean }[];
+  aliases: string[];
+  docroot: string | null;
+  logs: { kind: 'access' | 'error'; path: string; size: number | null; shared?: boolean }[];
+  cert: { file: string; expires: string | null; names: string[] } | null;
+  redirectsWww: boolean;
+  kind: string | null;
+  webroot: string | null;
+  src: string | null;
+  managed: boolean;
+  git: {
+    branch: string; commit: string; subject: string; date: string; author: string; remote: string;
+    dirty: boolean; behind: string | number | null; fetched: boolean;
+  } | null;
+  maintenance: boolean;
+  current: string | null;
+  releases: { name: string; mtime: number }[];
+  history: string[];
+  status?: SiteStatus;
+  pi: { id: string; name: string };
+}
+
+export type SiteAction = 'maintenance-on' | 'maintenance-off' | 'rollback' | 'renew' | 'www' | 'delete';

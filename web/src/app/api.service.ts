@@ -3,7 +3,7 @@ import { inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { catchError, throwError } from 'rxjs';
-import { AddSiteRequest, JobSummary, Pi, SessionInfo, State } from './models';
+import { AddSiteRequest, FileBackup, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
 
 /** Every request carries the header the server requires for changes, and skips the service worker so
  *  Pi data is always live (never served from the offline cache). A 401 sends you to the login page. */
@@ -48,9 +48,13 @@ export class Api {
   refresh() { return firstValueFrom(this.http.post('/api/refresh', {})); }
 
   deployPi(id: string) { return this.job(`/api/pis/${id}/deploy`, {}); }
-  service(id: string, service: string, action: 'restart' | 'logs') {
+  listServices(id: string) {
+    return firstValueFrom(this.http.post<{ services: ServiceInfo[] }>(`/api/pis/${id}/services/list`, {})).then((r) => r.services);
+  }
+  service(id: string, service: string, action: 'start' | 'stop' | 'restart' | 'enable' | 'disable' | 'logs') {
     return this.job(`/api/pis/${id}/service`, { service, action });
   }
+  upgrade(id: string) { return this.job(`/api/pis/${id}/upgrade`, {}); }
   command(id: string, which: string) { return this.job(`/api/pis/${id}/command`, { which }); }
   editPi(id: string, changes: Partial<Pi>) { return firstValueFrom(this.http.put(`/api/pis/${id}`, changes)); }
   addPi(pi: Partial<Pi>) { return firstValueFrom(this.http.post<{ ok: boolean; pi: Pi }>('/api/pis', pi)); }
@@ -64,6 +68,35 @@ export class Api {
   deploySite(domain: string) { return this.job(`/api/sites/${domain}/deploy`, {}); }
   getHttps(domain: string) { return this.job(`/api/sites/${domain}/https`, {}); }
   removeSite(domain: string) { return firstValueFrom(this.http.delete(`/api/sites/${domain}`)); }
+  siteInfo(domain: string, fetch = false) { return firstValueFrom(this.http.post<SiteInfo>(`/api/sites/${domain}/info`, { fetch })); }
+  siteAction(domain: string, action: SiteAction, extra: { release?: string; confirm?: string } = {}) {
+    return this.job(`/api/sites/${domain}/action`, { action, ...extra });
+  }
+
+  // files
+  files(piId: string, op: 'list', body: { path: string; sudo: boolean }): Promise<FileList>;
+  files(piId: string, op: 'read', body: { path: string; sudo: boolean }): Promise<FileRead>;
+  files(piId: string, op: 'backups', body: { path: string; sudo: boolean }): Promise<{ path: string; backups: FileBackup[] }>;
+  files(piId: string, op: 'write' | 'mkdir' | 'delete' | 'restore', body: object): Promise<FileEntry & { path: string; backup?: string }>;
+  files(piId: string, op: string, body: object) { return firstValueFrom(this.http.post<any>(`/api/pis/${piId}/files/${op}`, body)); }
+  upload(piId: string, path: string, file: File, sudo: boolean, overwrite: boolean) {
+    const form = new FormData();
+    form.append('path', path);
+    form.append('file', file, file.name);
+    if (sudo) form.append('sudo', '1');
+    if (overwrite) form.append('overwrite', '1');
+    return firstValueFrom(this.http.post(`/api/pis/${piId}/files/upload`, form));
+  }
+
+  // live terminals and logs
+  openTerminal(piId: string) { return firstValueFrom(this.http.post<TermSession>(`/api/pis/${piId}/terminal`, {})); }
+  follow(piId: string, what: { kind: 'service'; name: string } | { kind: 'file'; path: string }) {
+    return firstValueFrom(this.http.post<TermSession>(`/api/pis/${piId}/follow`, what));
+  }
+  termInfo(sid: string) { return firstValueFrom(this.http.get<TermSession>(`/api/term/${sid}`)); }
+  termInput(sid: string, data: string) { return firstValueFrom(this.http.post(`/api/term/${sid}/input`, { data })); }
+  termResize(sid: string, cols: number, rows: number) { return firstValueFrom(this.http.post(`/api/term/${sid}/resize`, { cols, rows })); }
+  termClose(sid: string) { return firstValueFrom(this.http.delete(`/api/term/${sid}`)); }
 
   private job(url: string, body: object) { return firstValueFrom(this.http.post<JobSummary>(url, body)); }
 }

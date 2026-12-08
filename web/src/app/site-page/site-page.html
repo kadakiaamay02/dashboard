@@ -1,0 +1,199 @@
+<header class="sub-header">
+  <a class="btn small ghost" routerLink="/" title="Back to the dashboard">←</a>
+  <div class="grow">
+    <div class="title">
+      {{ domain }}
+      <a class="ext" [href]="'https://' + domain" target="_blank" rel="noopener" title="Open the site">↗</a>
+    </div>
+    <div class="host">
+      {{ info()?.pi?.name ?? site()?.pi }}
+      @if (info()?.webserver) { · {{ info()!.webserver }} }
+      @if (info()?.kind) { · {{ info()!.kind }} }
+    </div>
+  </div>
+  <button class="btn small" [disabled]="loading()" (click)="reload()">{{ loading() ? 'Loading…' : 'Refresh' }}</button>
+</header>
+
+<main class="page narrow-page" [class.console-open]="jobs.open()">
+  @if (error()) { <div class="note bad">{{ error() }}</div> }
+
+  @if (info(); as i) {
+    @if (i.maintenance) {
+      <div class="banner warn-banner">
+        <b>Maintenance page is on.</b> Visitors see “Back soon”.
+        <button class="btn small primary" [disabled]="busy()" (click)="maintenance(false)">Go live again</button>
+      </div>
+    }
+
+    <!-- the main buttons -->
+    <div class="site-actions">
+      <button class="btn primary" [disabled]="busy()" (click)="deploy()">
+        @if (busy()) { <span class="spin"></span> Working… } @else { Deploy }
+      </button>
+      @if (!i.maintenance) {
+        <button class="btn" [disabled]="busy()" (click)="maintenance(true)" title="Show visitors a “Back soon” page">Maintenance page</button>
+      }
+      @if (i.releases.length) {
+        <span class="rollback">
+          <select [(ngModel)]="release" [disabled]="busy()" aria-label="Version to roll back to">
+            @for (r of i.releases; track r.name) { <option [value]="r.name">{{ releaseLabel(r.name) }}</option> }
+          </select>
+          <button class="btn" [disabled]="busy() || !release" (click)="rollback()">Roll back</button>
+        </span>
+      }
+    </div>
+
+    <div class="site-grid">
+      <!-- status -->
+      <section class="card">
+        <h2>Status</h2>
+        <dl class="kv">
+          <dt>Site</dt>
+          <dd>
+            @if (status(); as s) {
+              @if (s.https.code ?? s.http?.code; as code) {
+                <span class="pill" [class]="code < 400 ? 'ok' : 'bad'">{{ code }}</span>
+                <span class="meta">{{ s.https.ms ?? s.http?.ms }} ms</span>
+              } @else {
+                <span class="pill bad">down</span> <span class="meta err">{{ s.https.error }}</span>
+              }
+            } @else { <span class="pill">checking…</span> }
+          </dd>
+          <dt>HTTPS</dt>
+          <dd>
+            @if (i.cert) {
+              <span class="pill" [class]="certClass(certDays())">{{ certDays() ?? '?' }} days left</span>
+              @if (i.cert.names.length) { <div class="host wrap">{{ i.cert.names.join(', ') }}</div> }
+            } @else {
+              <span class="pill bad">no certificate</span>
+            }
+          </dd>
+          <dt>DNS</dt>
+          <dd>
+            @if (status(); as s) {
+              @if (s.dns_ok) { <span class="pill ok">✓ points here</span> }
+              @else { <span class="pill warn">{{ s.dns.length ? 'points elsewhere' : 'no record' }}</span> }
+              @if (s.dns.length) { <span class="meta"> {{ s.dns.join(', ') }}</span> }
+            }
+          </dd>
+          <dt>www</dt>
+          <dd>
+            @if (wwwReady()) { <span class="pill ok">✓ redirects</span> }
+            @else if (i.aliases.includes(www())) { <span class="pill warn">answers, no redirect</span> }
+            @else { <span class="pill faint-pill">not set up</span> }
+          </dd>
+        </dl>
+        <div class="card-actions">
+          @if (i.cert) {
+            <button class="btn small" [disabled]="busy()" (click)="renew()">Renew HTTPS</button>
+            @if (!wwwReady()) { <button class="btn small" [disabled]="busy()" (click)="addWww()">Add www + redirect</button> }
+          } @else {
+            <button class="btn small primary" [disabled]="busy()" (click)="getHttps()">Get HTTPS</button>
+          }
+        </div>
+      </section>
+
+      <!-- code -->
+      <section class="card">
+        <h2>Code</h2>
+        @if (i.git; as g) {
+          <dl class="kv">
+            <dt>Live</dt>
+            <dd>
+              @if (rolledBack()) {
+                <span class="mono">{{ i.current }}</span> <span class="pill warn small-pill">rolled back</span>
+                <div class="sub">The newest code is <span class="mono">{{ g.commit }}</span> “{{ g.subject }}”. Deploy to go forward again.</div>
+              } @else {
+                <span class="mono">{{ g.commit }}</span> on <span class="mono">{{ g.branch }}</span>
+                <div class="sub">{{ g.subject }}</div>
+                <div class="host">{{ g.author }} · {{ ago(g.date) }}</div>
+              }
+            </dd>
+            <dt>Updates</dt>
+            <dd>
+              @if (!g.fetched) { <span class="faint">not checked</span> }
+              @else if (behind()) { <span class="pill warn">{{ behind() }} new commit{{ behind() === 1 ? '' : 's' }}</span> }
+              @else { <span class="pill ok">up to date</span> }
+              @if (g.dirty) { <div class="note warn">Files were changed on the Pi by hand.</div> }
+            </dd>
+            <dt>Repo</dt>
+            <dd class="host wrap">{{ g.remote }}</dd>
+          </dl>
+          <div class="card-actions">
+            <button class="btn small" [disabled]="checking()" (click)="reload(true)">{{ checking() ? 'Checking…' : 'Check for updates' }}</button>
+          </div>
+        } @else {
+          <p class="note">{{ i.managed ? 'No git repository found for this site.' : 'This site wasn’t set up by the dashboard, so its code isn’t tracked here.' }}</p>
+        }
+      </section>
+
+      <!-- files -->
+      <section class="card">
+        <h2>Files</h2>
+        <dl class="kv">
+          @if (i.webroot ?? i.docroot; as root) {
+            <dt>Published</dt>
+            <dd><a class="mono wrap" routerLink="/pi/{{ piId() }}/files" [queryParams]="{ path: root, sudo: 1 }">{{ root }}</a></dd>
+          }
+          @if (i.src) {
+            <dt>Source</dt>
+            <dd><a class="mono wrap" routerLink="/pi/{{ piId() }}/files" [queryParams]="{ path: i.src }">{{ i.src }}</a></dd>
+          }
+          <dt>Config</dt>
+          <dd>
+            @for (c of i.configs; track c.path) {
+              <div>
+                <a class="mono wrap" routerLink="/pi/{{ piId() }}/files" [queryParams]="{ file: c.path, sudo: 1 }">{{ c.path }}</a>
+                @if (c.ssl) { <span class="pill small-pill">https</span> }
+                @if (!c.enabled) { <span class="pill warn small-pill">disabled</span> }
+              </div>
+            } @empty { <span class="faint">none found</span> }
+          </dd>
+        </dl>
+      </section>
+
+      <!-- logs -->
+      <section class="card">
+        <h2>Logs</h2>
+        @for (l of i.logs; track l.path) {
+          <div class="log-row">
+            <div class="grow">
+              <b>{{ l.kind === 'error' ? 'Errors' : 'Visits' }}</b>
+              <div class="host wrap">{{ l.path }} · {{ size(l.size) }}{{ l.shared ? ' · shared with other sites' : '' }}</div>
+            </div>
+            <a class="btn small" routerLink="/term" [queryParams]="{ pi: piId(), file: l.path }">Watch live</a>
+          </div>
+        } @empty { <p class="note">No log files found.</p> }
+      </section>
+    </div>
+
+    @if (i.history.length) {
+      <h2 class="spaced-h2">Recent deploys</h2>
+      <div class="deploy-history">
+        @for (h of i.history; track $index) { <div [class]="historyClass(h)">{{ h }}</div> }
+      </div>
+    }
+
+    <h2 class="spaced-h2">Danger zone</h2>
+    <div class="danger-zone">
+      <div class="grow">
+        <b>Remove from dashboard</b>
+        <div class="sub">Stop tracking it here. Nothing on the Pi changes.</div>
+      </div>
+      <button class="btn small" (click)="removeFromDashboard()">Remove</button>
+    </div>
+    @if (i.webserver) {
+      <div class="danger-zone">
+        <div class="grow">
+          <b>Delete from the Pi</b>
+          <div class="sub">Removes its web server config and certificate, and moves its files to a backup folder. Source code is kept.</div>
+        </div>
+        <button class="btn small danger-text" [disabled]="busy()" (click)="deleteFromServer()">Delete…</button>
+      </div>
+    }
+  } @else if (loading()) {
+    <div class="empty">Asking the Pi about {{ domain }}…</div>
+  }
+</main>
+
+<app-console />

@@ -1,4 +1,5 @@
 import { Component, HostListener, computed, inject, input, output, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { Api } from '../api.service';
 import { level, throttleText, uptime } from '../format';
 import { Jobs } from '../jobs.service';
@@ -7,6 +8,7 @@ import { Toast } from '../toast.service';
 
 @Component({
   selector: 'app-pi-card',
+  imports: [RouterLink],
   templateUrl: './pi-card.html',
 })
 export class PiCard {
@@ -58,6 +60,15 @@ export class PiCard {
     if (action === 'restart' && !confirm(`Restart ${name} on ${this.pi().name}?`)) return;
     this.run(this.api.service(this.pi().id, name, action));
   }
+  installUpdates() {
+    this.menuOpen.set(false);
+    const pi = this.pi(), n = this.status()?.updates;
+    const what = n ? `${n} update${n === 1 ? '' : 's'}` : 'all pending updates';
+    if (!confirm(`Install ${what} on ${pi.name}?\n\nThis can take several minutes (longer on a Pi Zero). Services may restart briefly while ` +
+                 `they update. Config files you've changed are kept.`)) return;
+    this.run(this.api.upgrade(pi.id));
+  }
+
   command(which: string) {
     this.menuOpen.set(false);
     if (which === 'reboot') {

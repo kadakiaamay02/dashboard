@@ -1,4 +1,5 @@
 import { Component, HostListener, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { Api } from '../api.service';
 import { Jobs } from '../jobs.service';
 import { Site, SiteStatus } from '../models';
@@ -16,6 +17,7 @@ interface Row {
 
 @Component({
   selector: 'app-sites-table',
+  imports: [RouterLink],
   templateUrl: './sites-table.html',
 })
 export class SitesTable {

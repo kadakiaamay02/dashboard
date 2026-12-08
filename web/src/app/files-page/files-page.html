@@ -1,0 +1,90 @@
+@let f = file();
+<header class="sub-header">
+  @if (f) {
+    <button class="btn small ghost" (click)="closeEditor()" title="Back to the folder">←</button>
+  } @else {
+    <a class="btn small ghost" routerLink="/" title="Back to the dashboard">←</a>
+  }
+  <div class="grow">
+    <div class="title">{{ pi()?.name ?? piId }} · {{ f ? f.name : 'Files' }}</div>
+    <div class="host">{{ f ? f.path : path() }}</div>
+  </div>
+  <label class="sudo-toggle" [class.on]="sudo()" title="Work as the administrator (root), e.g. for files in /etc">
+    <input type="checkbox" [checked]="sudo()" (change)="toggleSudo()"> Admin (sudo)
+  </label>
+</header>
+
+<main class="page narrow-page">
+  @if (error()) { <div class="note bad">{{ error() }}</div> }
+
+  @if (f) {
+    <!-- ======================= editor ======================= -->
+    <div class="editor-bar">
+      <span class="meta">{{ f.owner }}{{ f.group ? ':' + f.group : '' }} {{ f.mode }} · {{ size(f.size) }}</span>
+      <span class="spacer"></span>
+      @if (savedAt() && !dirty()) { <span class="note ok saved">✓ Saved, backup kept</span> }
+      @if (dirty()) { <span class="note warn saved">Unsaved changes</span> }
+      @if (backups().length) {
+        <select class="history" (change)="restore($any($event.target).value); $any($event.target).value = ''" title="Earlier versions (saved automatically)">
+          <option value="">History ({{ backups().length }})</option>
+          @for (b of backups(); track b.name) { <option [value]="b.name">{{ backupLabel(b) }}</option> }
+        </select>
+      }
+      @if (f.mtime) { <a class="btn small" [href]="downloadUrl(f.path)">Download</a> }
+      @if (dirty()) { <button class="btn small" (click)="revert()">Revert</button> }
+      @if (!f.binary && !f.tooBig) {
+        <button class="btn small primary" [disabled]="saving() || !dirty()" (click)="save()" title="Ctrl+S">{{ saving() ? 'Saving…' : 'Save' }}</button>
+      }
+    </div>
+    @if (f.binary || f.tooBig) {
+      <div class="card file-msg">
+        {{ f.binary ? 'This isn’t a text file, so it can’t be edited here.' : 'This file is over 2 MB, too big to edit here.' }}
+        <a class="btn small" [href]="downloadUrl(f.path)">Download it</a>
+      </div>
+    } @else {
+      @if (!f.writable && !sudo()) { <div class="note warn">This file belongs to {{ f.owner }}. Turn on <b>Admin (sudo)</b> to save changes.</div> }
+      <textarea class="code-editor" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"
+                [value]="content()" (input)="content.set($any($event.target).value)" (keydown.tab)="tab($event)"></textarea>
+    }
+  } @else {
+    <!-- ======================= folder ======================= -->
+    <div class="places">
+      @for (p of places(); track p.name) { <button class="chip-link" (click)="go(p.path)">{{ p.name }}</button> }
+    </div>
+    <div class="crumbs">
+      @for (c of crumbs(); track c.path; let last = $last) {
+        <button class="crumb" [class.cur]="last" (click)="go(c.path)">{{ c.name }}</button>@if (!last && c.name !== '/') {<span class="sep">/</span>}
+      }
+    </div>
+    <div class="toolbar">
+      <input class="search" type="search" placeholder="Filter this folder…" [ngModel]="filter()" (ngModelChange)="filter.set($event)">
+      <label class="check small-check"><input type="checkbox" [checked]="showHidden()" (change)="showHidden.set(!showHidden())"> Hidden files</label>
+      <button class="btn small" (click)="newFile()">New file</button>
+      <button class="btn small" (click)="newFolder()">New folder</button>
+      <button class="btn small primary" (click)="uploader.click()">Upload</button>
+      <input #uploader type="file" multiple hidden (change)="upload(uploader)">
+    </div>
+
+    <div class="file-list">
+      @if (path() !== '/') {
+        <div class="file-row" (click)="go(path().substring(0, path().lastIndexOf('/')) || '/')"><span class="ficon">↩</span><span class="fname">..</span></div>
+      }
+      @for (e of shown(); track e.name) {
+        <div class="file-row" (click)="open(e)">
+          <span class="ficon">{{ e.type === 'dir' || e.linkToDir ? '📁' : e.type === 'link' ? '🔗' : '📄' }}</span>
+          <span class="fname">{{ e.name }}</span>
+          <span class="fsize">{{ e.type === 'dir' ? '' : size(e.size) }}</span>
+          <span class="fwhen">{{ when(e.mtime) }}</span>
+          <span class="fowner">{{ e.owner }}</span>
+          <span class="factions" (click)="$event.stopPropagation()">
+            @if (e.type === 'file') { <a class="btn small ghost" [href]="downloadUrl(join(path(), e.name))" title="Download">⬇</a> }
+            <button class="btn small ghost" (click)="remove(e)" title="Delete">🗑</button>
+          </span>
+        </div>
+      } @empty {
+        @if (!loading() && !error()) { <div class="empty">{{ filter() ? 'Nothing matches.' : 'This folder is empty.' }}</div> }
+      }
+    </div>
+  }
+  @if (loading()) { <div class="empty">Loading…</div> }
+</main>

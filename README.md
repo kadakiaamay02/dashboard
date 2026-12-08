@@ -6,6 +6,7 @@ An Angular app, hosted on your web Pi at its own domain, for your three Raspberr
 - **Deploy with one button.** It runs the Pi's deploy command, and the output streams live into the console at the bottom.
 - **Add a new website from a form.** The web server config, git clone, build and HTTPS certificate are all done for you.
 - **Websites and the API:** status, response time, days left on the HTTPS certificate, and whether DNS points at your Pi.
+- **No more SSH sessions:** a terminal in the browser, services with live logs, a file editor, and a page per website with rollback and a maintenance switch.
 - **Sign-in:** a password plus a 6-digit code from an authenticator app. Every action is written to an audit log.
 
 ```
@@ -63,6 +64,17 @@ On a Pi's card, open **⋯ → Settings…** to change any of these:
 
 The installer adds the dashboard itself to the websites list. Add your fourth site with **+ Add website → Track a site that's already live**.
 
+## Installing system updates
+
+When a Pi card shows **N updates**, click it, or use **⋯ → Install updates…**. In the live console, the dashboard then:
+
+1. refreshes the package lists and shows what will change, including anything that would be removed
+2. installs everything (`apt full-upgrade`), waiting if the Pi is already updating itself
+3. keeps any config file you've changed; the new default is saved next to it as `<file>.dpkg-dist`
+4. tells you when a restart is needed for kernel or firmware updates; the card then shows **Restart needed** with a **Reboot now** button
+
+Updates can take several minutes, longer on a Pi Zero. Deploys to that Pi wait until the update is finished.
+
 ## Adding another Raspberry Pi
 
 Press **+ Add a Raspberry Pi**, the dashed card after your Pis.
@@ -73,6 +85,39 @@ Press **+ Add a Raspberry Pi**, the dashed card after your Pis.
 4. Add the Pi's deploy command and the services to watch, then press **Add Pi**.
 
 To take a Pi off the dashboard, use **⋯ → Settings… → Remove**. Nothing on the Pi changes.
+
+## Working on a Pi without logging in
+
+Each Pi card has three buttons:
+
+| Button | What you get |
+| --- | --- |
+| **⌨ Terminal** | A full shell on the Pi in the browser (`htop`, `nano` and colours work). Closing the tab doesn't end it: come back within 15 minutes and it reconnects. On a phone, a key bar adds Esc, Tab, Ctrl and the arrows. |
+| **⚙ Services** | Every systemd service, with failed ones first. Start, stop, restart, choose whether it starts at boot, and **Logs** to follow its journal live. ★ puts a service on the Pi's card. Stopping SSH, the web server or the network asks you twice. |
+| **📁 Files** | Browse folders, edit text files (Ctrl+S saves), upload and download. Turn on **sudo** for system files such as `/etc`. Every save keeps the previous version (the last 10, in `~/.pi-dashboard-backups` on the Pi), and **History** puts one back. If the file changed on the Pi while you were editing, you're asked before it's overwritten. |
+
+The service chips on a card open their log live too.
+
+## Managing a website
+
+Click a site's name in the websites list (the ↗ next to it opens the site itself). Its page shows:
+
+- **Status:** response code, HTTPS days left and which names the certificate covers, DNS, and whether `www.` redirects
+- **Code:** the commit that's live, and **Check for updates** to see if GitHub has newer commits
+- **Files:** the published folder, the source folder and the web server config, each opening in the file editor
+- **Logs:** **Watch live** follows the visits or error log
+- **Recent deploys** from `~/.site_deploy.log`
+
+And buttons for:
+
+| Button | What it does |
+| --- | --- |
+| **Deploy** | Same as the list. Each deploy keeps the previous 3 versions next to the site. |
+| **Roll back** | Puts a kept version live in one swap. The version it replaces is kept too, so you can switch back; the next deploy goes forward again. |
+| **Maintenance page** | Visitors see a “Back soon” page while your site is kept aside. Deploys still update it. **Go live again** swaps it back. |
+| **Renew HTTPS** / **Get HTTPS** | Renews or requests the Let's Encrypt certificate. |
+| **Add www + redirect** | Adds `www.<domain>` to the web server and the certificate, and redirects it to the bare domain. Add a DNS record for `www` first. |
+| **Delete from the Pi** | Type the domain to confirm. Removes the web server config and certificate, moves the published files to `~/.pi-dashboard-backups/deleted-sites/`, and leaves the source code. |
 
 ## Updating the dashboard
 
@@ -126,9 +171,10 @@ cd ..\web; npm install; npm start         # app on http://localhost:4200, /api i
 
 | Path | What it is |
 | --- | --- |
-| `web/` | The Angular app: `pi-card`, `sites-table`, `console`, `add-site`, `edit-pi`, `login` |
+| `web/` | The Angular app: `dashboard`, `pi-card`, `sites-table`, `site-page`, `terminal`, `services-page`, `files-page`, `console`, `add-site`, `edit-pi`, `login` |
 | `server/app.py` | The API: status polling every 30 s, actions, live output streaming |
+| `server/streams.py` | Browser terminals and live logs (an SSH session per tab, streamed to the page) |
 | `server/auth.py`, `server/manage.py` | Password and authenticator login |
-| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `add-site.sh`, `site-deploy.sh` |
+| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh` |
 | `deploy/install.sh` | One-time install on the web Pi |
 | `deploy.sh` | Updates the dashboard itself |

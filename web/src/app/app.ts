@@ -1,6 +1,7 @@
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { SwUpdate } from '@angular/service-worker';
+import { Toast } from './toast.service';
 
 @Component({
   selector: 'app-root',
@@ -11,6 +12,7 @@ export class App {
   /** True once a newer build (after a deploy) has been downloaded in the background. */
   readonly updateReady = signal(false);
   private sw = inject(SwUpdate);
+  protected toast = inject(Toast);
 
   constructor() {
     if (!this.sw.isEnabled) return;

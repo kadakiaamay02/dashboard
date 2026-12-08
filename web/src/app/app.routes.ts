@@ -20,5 +20,21 @@ const signedIn: CanActivateFn = async () => {
 export const routes: Routes = [
   { path: '', component: Dashboard, canActivate: [signedIn], title: 'Laezy Dashboard' },
   { path: 'login', component: Login, title: 'Sign in · Laezy Dashboard' },
+  {
+    path: 'pi/:id/services', canActivate: [signedIn], title: 'Services · Laezy Dashboard',
+    loadComponent: () => import('./services-page/services-page').then((m) => m.ServicesPage),
+  },
+  {
+    path: 'pi/:id/files', canActivate: [signedIn], title: 'Files · Laezy Dashboard',
+    loadComponent: () => import('./files-page/files-page').then((m) => m.FilesPage),
+  },
+  {
+    path: 'site/:domain', canActivate: [signedIn], title: 'Website · Laezy Dashboard',
+    loadComponent: () => import('./site-page/site-page').then((m) => m.SitePage),
+  },
+  {
+    path: 'term', canActivate: [signedIn], title: 'Terminal · Laezy Dashboard',
+    loadComponent: () => import('./terminal/terminal-page').then((m) => m.TerminalPage),   // xterm.js loads only here
+  },
   { path: '**', redirectTo: '' },
 ];

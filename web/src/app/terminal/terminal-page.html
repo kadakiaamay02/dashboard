@@ -1,0 +1,37 @@
+<div class="term-page">
+  <header class="term-bar">
+    <a class="btn small ghost" routerLink="/" title="Back to the dashboard">←</a>
+    <span class="dot" [class.ok]="state() === 'live'" [class.warn]="state() === 'connecting'" [class.bad]="state() === 'error'"></span>
+    <div class="grow">
+      <div class="title">{{ piName() }}</div>
+      <div class="host">{{ info()?.title ?? 'Connecting…' }}@if (state() === 'ended') { · ended }</div>
+    </div>
+    <button class="btn small ghost" (click)="zoom(-1)" title="Smaller text">A−</button>
+    <button class="btn small ghost" (click)="zoom(1)" title="Larger text">A+</button>
+    @if (state() === 'ended' || state() === 'error') {
+      <button class="btn small primary" (click)="openNew()">{{ info()?.interactive === false ? 'Restart' : 'New session' }}</button>
+    }
+    <button class="btn small" (click)="closeSession()">Close</button>
+  </header>
+
+  @if (error()) { <div class="note bad term-error">{{ error() }}</div> }
+
+  <div #term class="term-host"></div>
+
+  @if (touch && info()?.interactive && state() === 'live') {
+    <div class="key-bar">
+      <button (click)="key('\x1b')">Esc</button>
+      <button (click)="key('\t')">Tab</button>
+      <button [class.on]="ctrl()" (click)="key('ctrl')">Ctrl</button>
+      <button (click)="key('\x1b[A')">↑</button>
+      <button (click)="key('\x1b[B')">↓</button>
+      <button (click)="key('\x1b[D')">←</button>
+      <button (click)="key('\x1b[C')">→</button>
+      <button (click)="key('|')">|</button>
+      <button (click)="key('/')">/</button>
+      <button (click)="key('-')">-</button>
+      <button (click)="key('~')">~</button>
+      <button (click)="key('\x03')" title="Stop the running command">^C</button>
+    </div>
+  }
+</div>

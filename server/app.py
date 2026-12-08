@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import timedelta
@@ -30,6 +31,7 @@ from flask import Flask, Response, abort, jsonify, request, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import auth
+import streams
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get("DASHBOARD_CONFIG", ROOT / "config.json"))
@@ -422,6 +424,8 @@ def no_cache(resp):
 @app.errorhandler(404)
 @app.errorhandler(409)
 @app.errorhandler(429)
+@app.errorhandler(502)
+@app.errorhandler(504)
 def json_error(e):
     return jsonify(error=getattr(e, "description", str(e))), e.code
 
@@ -505,6 +509,26 @@ def deploy_pi(pi_id):
     return jsonify(start_job(f"Deploy: {command}", pi["name"], lambda job: job.run(cmd), pi_id).summary())
 
 
+@app.post("/api/pis/<pi_id>/services/list")
+def list_services(pi_id):
+    """Every systemd service on the Pi, with its state and whether it starts at boot."""
+    cfg = load_config()
+    pi = find_pi(cfg, pi_id)
+    cmd = ssh_base(cfg, pi) + ["python3 -"]
+    body = (REMOTE / "services.py").read_bytes().replace(b"\r\n", b"\n")
+    try:
+        p = subprocess.run(cmd, input=body, capture_output=True, timeout=40, **POPEN_FLAGS)
+    except subprocess.TimeoutExpired:
+        abort(504, "The Pi took too long to answer.")
+    if p.returncode != 0:
+        err = p.stderr.decode("utf-8", "replace").strip()
+        abort(502, ssh_hint(err) or (err.splitlines()[-1] if err else "Couldn't list services"))
+    try:
+        return jsonify(services=json.loads(p.stdout.decode("utf-8", "replace").strip().splitlines()[-1]))
+    except (ValueError, IndexError):
+        abort(502, "The Pi sent back something unexpected.")
+
+
 @app.post("/api/pis/<pi_id>/service")
 def service_action(pi_id):
     cfg = load_config()
@@ -513,18 +537,35 @@ def service_action(pi_id):
     svc, action = body.get("service", ""), body.get("action", "")
     if not SERVICE_RE.match(svc):
         abort(400, "Bad service name")
-    if action == "restart":
-        command = (f"sudo -n systemctl restart {svc} && sleep 3 && systemctl is-active {svc} "
-                   f"&& journalctl -u {svc} -n 15 --no-pager")
-        title = f"Restart {svc}"
+    if action in ("restart", "start", "stop"):
+        check = "! systemctl is-active --quiet" if action == "stop" else "systemctl is-active --quiet"
+        command = (f"sudo -n systemctl {action} {svc}; rc=$?; sleep 2; "
+                   f"echo \"==> {svc} is now: $(systemctl is-active {svc})\"; "
+                   f"sudo -n journalctl -u {svc} -n 15 --no-pager -o short-iso; "
+                   f"[ $rc -eq 0 ] && {check} {svc}")
+        title = f"{action.capitalize()} {svc}"
+    elif action in ("enable", "disable"):
+        command = (f"sudo -n systemctl {action} {svc} 2>&1 && "
+                   f"echo \"  ✓ {svc} {'now starts' if action == 'enable' else 'no longer starts'} at boot "
+                   f"($(systemctl is-enabled {svc} 2>/dev/null))\"")
+        title = f"{'Enable' if action == 'enable' else 'Disable'} {svc} at boot"
     elif action == "logs":
         command = f"journalctl -u {svc} -n 120 --no-pager 2>/dev/null || sudo -n journalctl -u {svc} -n 120 --no-pager"
         title = f"Logs: {svc}"
     else:
-        abort(400, "action must be restart or logs")
+        abort(400, "action must be start, stop, restart, enable, disable or logs")
     cmd, _ = shell_cmd(cfg, pi, command)
-    lock = pi_id if action == "restart" else f"{pi_id}:logs:{uuid.uuid4().hex}"
+    lock = f"{pi_id}:logs:{uuid.uuid4().hex}" if action == "logs" else pi_id
     return jsonify(start_job(title, pi["name"], lambda job: job.run(cmd, timeout=120), lock).summary())
+
+
+@app.post("/api/pis/<pi_id>/upgrade")
+def upgrade_pi(pi_id):
+    """Install the Pi's pending system updates (apt full-upgrade), streamed like a deploy."""
+    cfg = load_config()
+    pi = find_pi(cfg, pi_id)
+    cmd, stdin = script_cmd(cfg, pi, "apt-upgrade.sh")
+    return jsonify(start_job("Install updates", pi["name"], lambda job: job.run(cmd, stdin, timeout=3600), pi_id).summary())
 
 
 @app.post("/api/pis/<pi_id>/command")
@@ -795,6 +836,74 @@ def site_https(domain):
     return jsonify(start_job(f"Get HTTPS for {domain}", domain, lambda job: job.run(cmd), site["pi"]).summary())
 
 
+@app.post("/api/sites/<domain>/info")
+def site_info(domain):
+    """Everything about one site, read on its Pi: config files, logs, certificate, git, kept versions."""
+    cfg = load_config()
+    site = find_site(cfg, domain)
+    pi = find_pi(cfg, site["pi"])
+    fetch = bool((request.get_json(silent=True) or {}).get("fetch"))
+    cmd = ssh_base(cfg, pi) + [f"sudo -n python3 - {shlex.quote(domain)}" + (" fetch" if fetch else "")]
+    body = (REMOTE / "site.py").read_bytes().replace(b"\r\n", b"\n")
+    try:
+        p = subprocess.run(cmd, input=body, capture_output=True, timeout=45, **POPEN_FLAGS)
+    except subprocess.TimeoutExpired:
+        abort(504, "The Pi took too long to answer.")
+    if p.returncode != 0:
+        err = p.stderr.decode("utf-8", "replace").strip()
+        abort(502, ssh_hint(err) or (err.splitlines()[-1] if err else "Couldn't read the site's details"))
+    try:
+        info = json.loads(p.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        abort(502, "The Pi sent back something unexpected.")
+    info["status"] = STATUS["sites"].get(domain)
+    info["pi"] = {"id": pi["id"], "name": pi["name"]}
+    return jsonify(info)
+
+
+SITE_ACTIONS = {"maintenance-on": "Maintenance page on", "maintenance-off": "Maintenance page off",
+                "rollback": "Roll back", "renew": "Renew HTTPS", "www": "Add www", "delete": "Delete site"}
+
+
+@app.post("/api/sites/<domain>/action")
+def site_action(domain):
+    cfg = load_config()
+    site = find_site(cfg, domain)
+    pi = find_pi(cfg, site["pi"])
+    body = request.get_json(force=True) or {}
+    action = body.get("action")
+    if action not in SITE_ACTIONS:
+        abort(400, "Unknown action")
+    args = [action, domain]
+    if action == "rollback":
+        release = str(body.get("release", ""))
+        if not re.match(r"^[A-Za-z0-9._-]{1,80}$", release):
+            abort(400, "Pick a version")
+        args.append(release)
+    if action == "www":
+        email = cfg.get("letsencrypt_email") or ""
+        if not email:
+            abort(400, "Set letsencrypt_email in config.json first")
+        args.append(email)
+    if action == "delete" and body.get("confirm") != domain:
+        abort(400, "Type the domain name to confirm")
+    cmd, stdin = script_cmd(cfg, pi, "site-action.sh", args)
+
+    def run(job):
+        rc = job.run(cmd, stdin, timeout=600)
+        if rc == 0 and action == "delete":
+            with _cfg_lock:
+                c = load_config()
+                c["sites"] = [s for s in c["sites"] if s["domain"] != domain]
+                save_config(c)
+            STATUS["sites"].pop(domain, None)
+            job.log(f"  ✓ {domain} removed from the dashboard")
+        return rc
+
+    title = SITE_ACTIONS[action] + (f" → {args[2]}" if action == "rollback" else "")
+    return jsonify(start_job(f"{title}: {domain}", domain, run, site["pi"]).summary())
+
+
 @app.delete("/api/sites/<domain>")
 def remove_site(domain):
     with _cfg_lock:
@@ -805,6 +914,237 @@ def remove_site(domain):
     audit(f"removed {domain} from the dashboard")
     STATUS["sites"].pop(domain, None)
     return jsonify(ok=True)
+
+
+# --------------------------------------------------------------------------- files
+
+FILE_OPS = {"list", "read", "write", "mkdir", "delete", "backups", "restore", "upload"}
+app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024        # uploads
+
+
+def files_cmd(cfg, pi, op, args, sudo):
+    """SSH command running remote/files.py on the Pi. The script goes on the command line
+    (python3 -c) so stdin stays free for file contents."""
+    code = (REMOTE / "files.py").read_text(encoding="utf-8").replace("\r\n", "\n")
+    py = "sudo -n python3" if sudo else "python3"
+    remote = f"{py} -c {shlex.quote(code)} {op} " + " ".join(shlex.quote(str(a)) for a in args)
+    return ssh_base(cfg, pi) + [remote]
+
+
+def run_files(pi_id, op, args, sudo=False, data=b"", timeout=60):
+    cfg = load_config()
+    pi = find_pi(cfg, pi_id)
+    try:
+        p = subprocess.run(files_cmd(cfg, pi, op, args, sudo), input=data, capture_output=True,
+                           timeout=timeout, **POPEN_FLAGS)
+    except subprocess.TimeoutExpired:
+        abort(504, "The Pi took too long to answer.")
+    raw = p.stdout.decode("utf-8", "replace").strip()
+    try:
+        result = json.loads(raw) if raw else {}
+    except ValueError:
+        result = {}
+    if p.returncode == 255 and not result:
+        err = p.stderr.decode("utf-8", "replace")
+        abort(502, ssh_hint(err) or "Couldn't reach the Pi.")
+    if "error" in result:
+        msg = result["error"]
+        if result.get("code") == "EACCES" and not sudo:
+            msg += ". Turn on “Admin (sudo)” to work on this."
+        if result.get("code") == "CONFLICT":
+            abort(409, msg)
+        abort(400, msg)
+    if p.returncode != 0:
+        err = p.stderr.decode("utf-8", "replace").strip()
+        if "a password is required" in err or "sudo:" in err:
+            abort(400, "This user needs passwordless sudo for admin mode.")
+        abort(502, err.splitlines()[-1] if err else f"Failed (exit {p.returncode})")
+    return result
+
+
+def file_path_arg(value):
+    path = str(value or "")
+    if len(path) > 1000 or "\0" in path or "\n" in path:
+        abort(400, "Bad path")
+    return path
+
+
+@app.post("/api/pis/<pi_id>/files/<op>")
+def files_op(pi_id, op):
+    if op not in FILE_OPS or op == "upload":
+        abort(404, "Unknown file action")
+    if op == "upload":
+        abort(400)
+    body = request.get_json(force=True) or {}
+    sudo = bool(body.get("sudo"))
+    path = file_path_arg(body.get("path"))
+    args, data = [path], b""
+    if op == "write":
+        content = body.get("content")
+        if not isinstance(content, str):
+            abort(400, "Nothing to save")
+        args.append(str(body.get("mtime") or ""))
+        data = content.encode("utf-8")
+    elif op == "restore":
+        args.append(str(body.get("backup", "")))
+    result = run_files(pi_id, op, args, sudo, data)
+    if op in ("write", "mkdir", "delete", "restore"):
+        audit(f"files {op}{' (sudo)' if sudo else ''}: {path} [{pi_id}]")
+    return jsonify(result)
+
+
+@app.post("/api/pis/<pi_id>/files/upload")
+def files_upload(pi_id):
+    folder = file_path_arg(request.form.get("path"))
+    sudo = request.form.get("sudo") == "1"
+    overwrite = "1" if request.form.get("overwrite") == "1" else "0"
+    f = request.files.get("file")
+    if not f or not f.filename:
+        abort(400, "No file")
+    name = os.path.basename(f.filename.replace("\\", "/"))
+    result = run_files(pi_id, "upload", [folder, name, overwrite], sudo, f.read(), timeout=600)
+    audit(f"files upload{' (sudo)' if sudo else ''}: {folder}/{name} [{pi_id}]")
+    return jsonify(result)
+
+
+@app.get("/api/pis/<pi_id>/files/download")
+def files_download(pi_id):
+    cfg = load_config()
+    pi = find_pi(cfg, pi_id)
+    path = file_path_arg(request.args.get("path"))
+    sudo = request.args.get("sudo") == "1"
+    proc = subprocess.Popen(files_cmd(cfg, pi, "cat", [path], sudo), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **POPEN_FLAGS)
+    marker = proc.stdout.read(1)
+    if marker != b"\x01":
+        rest = (marker + proc.stdout.read()).decode("utf-8", "replace").strip()
+        proc.wait()
+        try:
+            msg = json.loads(rest).get("error", "Couldn't read that file")
+        except ValueError:
+            msg = ssh_hint(proc.stderr.read().decode("utf-8", "replace")) or "Couldn't read that file"
+        abort(400, msg + (". Turn on “Admin (sudo)” to work on this." if "Permission denied" in msg and not sudo else ""))
+
+    def gen():
+        while True:
+            chunk = proc.stdout.read(1 << 20)
+            if not chunk:
+                break
+            yield chunk
+        proc.wait()
+
+    audit(f"files download: {path} [{pi_id}]")
+    name = os.path.basename(path) or "download"
+    return Response(gen(), mimetype="application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(name)}"})
+
+
+# --------------------------------------------------------------------------- terminals + live logs
+
+PATH_RE = re.compile(r"^/[A-Za-z0-9._@+/ -]{0,400}$")
+
+
+def open_stream(pi, remote_command, title, interactive):
+    cfg = load_config()
+    cmd = ssh_base(cfg, pi)
+    cmd.insert(1, "-tt")                       # a real terminal on the Pi (colours, full-screen programs)
+    if remote_command:
+        cmd.append(remote_command)
+    try:
+        sess = streams.open_session(cmd, title, pi["name"], session.get("user"), interactive)
+    except RuntimeError as e:
+        abort(409, str(e))
+    audit(f"{'opened terminal' if interactive else 'following'}: {title} [{pi['name']}]")
+    return jsonify(sess.summary())
+
+
+@app.post("/api/pis/<pi_id>/terminal")
+def open_terminal(pi_id):
+    pi = find_pi(load_config(), pi_id)
+    return open_stream(pi, None, "Terminal", interactive=True)
+
+
+@app.post("/api/pis/<pi_id>/follow")
+def follow(pi_id):
+    """Follow a service's journal or a log file live (read-only)."""
+    pi = find_pi(load_config(), pi_id)
+    body = request.get_json(force=True)
+    kind, lines = body.get("kind"), 200
+    if kind == "service":
+        name = str(body.get("name", ""))
+        if not SERVICE_RE.match(name):
+            abort(400, "Bad service name")
+        return open_stream(pi, f"sudo -n journalctl -u {shlex.quote(name)} -f -n {lines} --no-pager -o short-iso",
+                           f"Logs: {name}", interactive=False)
+    if kind == "file":
+        path = str(body.get("path", ""))
+        if not PATH_RE.match(path) or "/../" in path or path.endswith("/.."):
+            abort(400, "Bad log path")
+        return open_stream(pi, f"sudo -n tail -n {lines} -F {shlex.quote(path)}", f"Log: {path}", interactive=False)
+    abort(400, "kind must be service or file")
+
+
+def find_stream(sid):
+    sess = streams.get(sid)
+    if not sess:
+        abort(404, "That terminal has closed. Open a new one.")
+    return sess
+
+
+@app.get("/api/term/<sid>")
+def term_info(sid):
+    return jsonify(find_stream(sid).summary())
+
+
+@app.get("/api/term/<sid>/stream")
+def term_stream(sid):
+    sess = find_stream(sid)
+    after = request.args.get("after", type=int, default=0)
+
+    def gen():
+        nonlocal after
+        sess.viewers += 1
+        try:
+            while True:
+                chunks, done = sess.read_since(after)
+                for seq, text in chunks:
+                    after = seq
+                    yield f"data: {json.dumps({'s': seq, 't': text})}\n\n"
+                if done:
+                    yield f"event: exit\ndata: {json.dumps({'code': sess.exit_code})}\n\n"
+                    return
+                if not chunks:
+                    yield ": keep-alive\n\n"
+                sess.last_active = time.time()
+        finally:
+            sess.viewers -= 1
+
+    return Response(gen(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/term/<sid>/input")
+def term_input(sid):
+    data = (request.get_json(force=True) or {}).get("data", "")
+    if not isinstance(data, str) or len(data) > 64 * 1024:
+        abort(400, "Bad input")
+    find_stream(sid).write(data)
+    return ("", 204)
+
+
+@app.post("/api/term/<sid>/resize")
+def term_resize(sid):
+    body = request.get_json(force=True) or {}
+    try:
+        find_stream(sid).resize(int(body.get("cols", 80)), int(body.get("rows", 24)))
+    except (TypeError, ValueError):
+        abort(400, "Bad size")
+    return ("", 204)
+
+
+@app.delete("/api/term/<sid>")
+def term_close(sid):
+    streams.close(sid)
+    return ("", 204)
 
 
 # --------------------------------------------------------------------------- job output

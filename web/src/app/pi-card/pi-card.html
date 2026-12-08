@@ -19,6 +19,7 @@
         <button (click)="command('top')">Top processes</button>
         <button (click)="command('disk')">Disk usage</button>
         <button (click)="command('updates')">Pending updates</button>
+        <button (click)="installUpdates()">Install updates…</button>
         <hr>
         <button (click)="openSettings()">Settings…</button>
         <button class="danger" (click)="command('reboot')">Reboot…</button>
@@ -49,9 +50,15 @@
     </div>
     <div class="note">
       Up {{ uptime(s.uptime_s) }} · {{ s.os }}
-      @if (s.updates) { · <span class="amber">{{ s.updates }} updates</span> }
+      @if (s.updates) {
+        · <button class="link-btn amber" [disabled]="busy()" (click)="installUpdates()" title="Install them now">{{ s.updates }} updates</button>
+      }
       @if (s.webserver) { · serving with <b>{{ s.webserver }}</b> }
     </div>
+    @if (s.reboot_needed) {
+      <div class="note warn">↻ Restart needed to finish installing updates.
+        <button class="link-btn" [disabled]="busy()" (click)="command('reboot')">Reboot now</button></div>
+    }
     @if (power()) {
       <div class="note warn">⚡ Power: {{ power() }}. Use the official power supply.</div>
     }
@@ -60,7 +67,7 @@
         @for (svc of services(); track svc[0]) {
           <span class="chip" [title]="svc[1].state + (svc[1].since ? ' since ' + svc[1].since : '')">
             <span class="s" [class]="svc[1].state"></span>{{ svc[0] }}
-            <button title="Show logs" (click)="service(svc[0], 'logs')">logs</button>
+            <a class="chip-btn" routerLink="/term" [queryParams]="{ pi: pi().id, service: svc[0] }" title="Follow the log live">logs</a>
             <button title="Restart" (click)="service(svc[0], 'restart')">↻</button>
           </span>
         }
@@ -80,6 +87,12 @@
       }
     </div>
   }
+
+  <div class="tools">
+    <a routerLink="/term" [queryParams]="{ pi: pi().id }" title="Open a command line on this Pi">⌨ Terminal</a>
+    <a [routerLink]="['/pi', pi().id, 'services']" title="Start, stop and follow every service">⚙ Services</a>
+    <a [routerLink]="['/pi', pi().id, 'files']" title="Browse and edit files">📁 Files</a>
+  </div>
 
   <div class="actions">
     <button class="btn primary" [disabled]="busy() || !pi().deploy" (click)="deploy()">

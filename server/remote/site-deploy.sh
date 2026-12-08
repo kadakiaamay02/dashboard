@@ -89,30 +89,48 @@ fi
 [ -f "$STAGE/index.html" ] || die "No index.html in the new version; refusing to publish it."
 
 # ------------------------------------------------------------------ publish (swap)
-step "Publishing to $WEBROOT"
 PARENT="$(dirname "$WEBROOT")"
+LIVE="$WEBROOT"; MAINT=0
+if [ -d "$WEBROOT.live" ]; then LIVE="$WEBROOT.live"; MAINT=1; fi     # maintenance page is up: update the real site behind it
+step "Publishing to $LIVE"
 sudo mkdir -p "$PARENT"
-sudo rm -rf "$WEBROOT.new" "$WEBROOT.old"
-sudo cp -a "$STAGE" "$WEBROOT.new"
-sudo chown -R www-data:www-data "$WEBROOT.new"
-sudo chmod 755 "$WEBROOT.new"
-[ -d "$WEBROOT" ] && sudo mv "$WEBROOT" "$WEBROOT.old"
-sudo mv "$WEBROOT.new" "$WEBROOT"
+sudo rm -rf "$LIVE.new" "$LIVE.old"
+sudo cp -a "$STAGE" "$LIVE.new"
+sudo chown -R www-data:www-data "$LIVE.new"
+sudo chmod 755 "$LIVE.new"
+[ -d "$LIVE" ] && sudo mv "$LIVE" "$LIVE.old"
+sudo mv "$LIVE.new" "$LIVE"
 ok "New version is live ($(find "$STAGE" -type f | wc -l) files)"
 
+# Keep the previous 3 versions next to the site (not inside the web root) so the dashboard can roll back.
+keep_release() {
+  if [ -d "$LIVE.old" ]; then
+    PREV="$(sudo cat "$PARENT/.current-release" 2>/dev/null || true)"; PREV="${PREV:-$OLD}"
+    sudo mkdir -p "$PARENT/.releases"
+    sudo mv "$LIVE.old" "$PARENT/.releases/$(date '+%Y%m%d-%H%M%S')-$PREV"
+    sudo ls -1t "$PARENT/.releases" | tail -n +4 | while read -r old; do sudo rm -rf "${PARENT:?}/.releases/$old"; done
+  fi
+  echo "$NEW" | sudo tee "$PARENT/.current-release" >/dev/null
+}
+
 # ------------------------------------------------------------------ health check
-step "Checking the site answers"
-CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" --max-time 10 http://127.0.0.1/ || echo 000)"
-case "$CODE" in
-  200|301|302|308) ok "http://$DOMAIN → $CODE"; sudo rm -rf "$WEBROOT.old" ;;
-  *)
-    if [ -d "$WEBROOT.old" ]; then
-      sudo rm -rf "$WEBROOT"; sudo mv "$WEBROOT.old" "$WEBROOT"
-      die "The site answered $CODE, so the previous version was put back."
-    fi
-    die "The site answered $CODE."
-    ;;
-esac
+if [ "$MAINT" = 1 ]; then
+  keep_release
+  warn "The maintenance page is still on, so visitors see it until you turn it off."
+else
+  step "Checking the site answers"
+  CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" --max-time 10 http://127.0.0.1/ || echo 000)"
+  case "$CODE" in
+    200|301|302|308) ok "http://$DOMAIN → $CODE"; keep_release ;;
+    *)
+      if [ -d "$LIVE.old" ]; then
+        sudo rm -rf "$LIVE"; sudo mv "$LIVE.old" "$LIVE"
+        die "The site answered $CODE, so the previous version was put back."
+      fi
+      die "The site answered $CODE."
+      ;;
+  esac
+fi
 
 echo "$(date '+%Y-%m-%d %H:%M:%S') deploy $DOMAIN $NEW ok" >> "$HOME/.site_deploy.log"
 if [ -n "$NOTIFY" ] && command -v mail >/dev/null; then

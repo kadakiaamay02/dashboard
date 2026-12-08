@@ -127,7 +127,7 @@ User=$(id -un)
 WorkingDirectory=$SERVER
 # one worker on purpose: running jobs and status live in memory. Listens on localhost only;
 # nginx is the only way in from outside.
-ExecStart=$SERVER/.venv/bin/gunicorn --workers 1 --threads 16 --timeout 120 --graceful-timeout 5 --bind 127.0.0.1:$API_PORT --access-logfile - wsgi:app
+ExecStart=$SERVER/.venv/bin/gunicorn --workers 1 --threads 32 --timeout 120 --graceful-timeout 5 --bind 127.0.0.1:$API_PORT --access-logfile - wsgi:app
 Restart=on-failure
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1

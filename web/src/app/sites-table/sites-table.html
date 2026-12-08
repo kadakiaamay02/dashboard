@@ -7,7 +7,8 @@
     @for (r of rows(); track r.site.domain) {
       <tr>
         <td>
-          <a [href]="'https://' + r.site.domain" target="_blank" rel="noopener"><b>{{ r.site.domain }}</b></a>
+          <a [routerLink]="['/site', r.site.domain]" title="Manage this site"><b>{{ r.site.domain }}</b></a>
+          <a class="ext" [href]="'https://' + r.site.domain" target="_blank" rel="noopener" title="Open the site">↗</a>
           @if (r.site.deploy_command) { <div class="host">$ {{ r.site.deploy_command }}</div> }
         </td>
         <td>
@@ -44,7 +45,10 @@
           </button>
           <span class="menu" [class.open]="menuFor() === r.site.domain">
             <button class="btn small" (click)="toggleMenu($event, r.site.domain)" aria-label="More">⋯</button>
-            <span class="menu-list"><button (click)="remove(r.site.domain)">Remove from dashboard</button></span>
+            <span class="menu-list">
+              <a [routerLink]="['/site', r.site.domain]">Manage…</a>
+              <button (click)="remove(r.site.domain)">Remove from dashboard</button>
+            </span>
           </span>
         </td>
       </tr>

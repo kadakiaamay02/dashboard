@@ -77,7 +77,7 @@ def pending_updates():
             return json.loads(read(cache))
     except (OSError, ValueError):
         pass
-    out = sh("nice -n 19 apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -c '^Inst '", timeout=60)
+    out = sh("nice -n 19 apt-get -s -o Debug::NoLocking=1 full-upgrade 2>/dev/null | grep -c '^Inst '", timeout=60)
     value = int(out) if out.isdigit() else None
     try:
         os.makedirs(os.path.dirname(cache), exist_ok=True)
@@ -89,6 +89,20 @@ def pending_updates():
 
 
 info["updates"] = pending_updates()
+
+
+def reboot_needed():
+    """True after updates that only take effect on a restart (set by the dashboard's update action)."""
+    if os.path.exists("/var/run/reboot-required"):
+        return True
+    try:
+        marker = os.path.getmtime(os.path.expanduser("~/.cache/pi-dashboard-reboot"))
+        return info["uptime_s"] is not None and marker > time.time() - info["uptime_s"]   # set since the last boot
+    except OSError:
+        return False
+
+
+info["reboot_needed"] = reboot_needed()
 
 services = {}
 for svc in sys.argv[1:]:
