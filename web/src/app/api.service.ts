@@ -53,6 +53,12 @@ export class Api {
   }
   command(id: string, which: string) { return this.job(`/api/pis/${id}/command`, { which }); }
   editPi(id: string, changes: Partial<Pi>) { return firstValueFrom(this.http.put(`/api/pis/${id}`, changes)); }
+  addPi(pi: Partial<Pi>) { return firstValueFrom(this.http.post<{ ok: boolean; pi: Pi }>('/api/pis', pi)); }
+  removePi(id: string) { return firstValueFrom(this.http.delete(`/api/pis/${id}`)); }
+  sshKey() { return firstValueFrom(this.http.get<{ key: string }>('/api/ssh-key')); }
+  testPi(host: string, user: string, port: string) {
+    return firstValueFrom(this.http.post<{ ok: boolean; message: string }>('/api/pis/test', { host, user, port }));
+  }
 
   addSite(req: AddSiteRequest) { return firstValueFrom(this.http.post<Partial<JobSummary> & { ok?: boolean }>('/api/sites', req)); }
   deploySite(domain: string) { return this.job(`/api/sites/${domain}/deploy`, {}); }

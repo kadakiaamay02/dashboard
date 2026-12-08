@@ -3,24 +3,47 @@
     <div class="dlg-h">{{ title() }}</div>
     <div class="dlg-b">
       <div class="row">
-        <div><label for="e_name">Name</label><input id="e_name" name="name" [(ngModel)]="form.name"></div>
-        <div><label for="e_role">Description</label><input id="e_role" name="role" [(ngModel)]="form.role"></div>
+        <div><label for="e_name">Name</label><input id="e_name" name="name" [(ngModel)]="form.name" placeholder="Garage Pi" required></div>
+        <div><label for="e_role">Description</label><input id="e_role" name="role" [(ngModel)]="form.role" placeholder="Pi 4 · door sensors"></div>
       </div>
       <div class="row">
-        <div><label for="e_host">Host or IP</label><input id="e_host" name="host" [(ngModel)]="form.host"></div>
-        <div class="narrow"><label for="e_user">User</label><input id="e_user" name="user" [(ngModel)]="form.user"></div>
-        <div class="narrower"><label for="e_port">SSH port</label><input id="e_port" name="port" [(ngModel)]="form.port" placeholder="22"></div>
+        <div><label for="e_host">Host or IP</label><input id="e_host" name="host" [(ngModel)]="form.host" placeholder="192.168.1.50" autocomplete="off" required></div>
+        <div class="narrow"><label for="e_user">User</label><input id="e_user" name="user" [(ngModel)]="form.user" autocomplete="off" required></div>
+        <div class="narrower"><label for="e_port">SSH port</label><input id="e_port" name="port" [(ngModel)]="form.port" placeholder="22" inputmode="numeric"></div>
       </div>
+
+      <div class="connect">
+        <div class="connect-h">
+          {{ adding() ? 'Let the dashboard log in to this Pi' : 'Connection' }}
+        </div>
+        @if (keyCommand()) {
+          <div class="hint">On the Pi (logged in as <b>{{ form.user || 'its user' }}</b>), paste this once:</div>
+          <div class="key-cmd">
+            <code>{{ keyCommand() }}</code>
+            <button type="button" class="btn small" (click)="copyKey()">{{ copied() ? 'Copied ✓' : 'Copy' }}</button>
+          </div>
+        }
+        <div class="test-row">
+          <button type="button" class="btn small" [disabled]="testing()" (click)="testConnection()">
+            @if (testing()) { <span class="spin"></span> Testing… } @else { Test connection }
+          </button>
+          @if (test(); as t) { <span class="note" [class.ok]="t.ok" [class.bad]="!t.ok">{{ t.ok ? '✓ ' : '✗ ' }}{{ t.message }}</span> }
+        </div>
+      </div>
+
       <label for="e_deploy">Deploy command <span class="faint">(runs on the Pi when you press Deploy)</span></label>
-      <input id="e_deploy" name="deploy" [(ngModel)]="form.deploy" class="mono-input">
+      <input id="e_deploy" name="deploy" [(ngModel)]="form.deploy" class="mono-input" placeholder="cd ~/myproject && ./deploy.sh">
       <label for="e_services">Services to watch <span class="faint">(systemd names, comma separated)</span></label>
       <input id="e_services" name="services" [(ngModel)]="form.services" class="mono-input" placeholder="nfc-alarm, nfc-web">
       <label for="e_links">Links <span class="faint">(one per line: Label | URL)</span></label>
-      <textarea id="e_links" name="links" rows="3" [(ngModel)]="form.links" class="mono-input"></textarea>
+      <textarea id="e_links" name="links" rows="2" [(ngModel)]="form.links" class="mono-input"></textarea>
     </div>
     <div class="dlg-f">
+      @if (!adding()) { <button class="btn danger-text" type="button" (click)="remove()">Remove</button><span class="spacer"></span> }
       <button class="btn" type="button" (click)="close()">Cancel</button>
-      <button class="btn primary" type="submit">Save</button>
+      <button class="btn primary" type="submit" [disabled]="saving() || !form.name.trim() || !form.host.trim()">
+        {{ adding() ? 'Add Pi' : 'Save' }}
+      </button>
     </div>
   </form>
 </dialog>

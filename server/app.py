@@ -1,5 +1,5 @@
 """
-Pi Dashboard API - watches and runs your Raspberry Pis and the websites they host.
+Laezy Dashboard API - watches and runs your Raspberry Pis and the websites they host.
 
 In production it runs on the web Pi under gunicorn (see deploy/install.sh), behind nginx, which
 also serves the Angular app from web/. Locally:  python app.py   (then `npm start` in web/). Install on the Pi: bash deploy/install.sh
@@ -131,7 +131,7 @@ POPEN_FLAGS = {"creationflags": 0x08000000} if os.name == "nt" else {}   # no co
 def ssh_hint(text):
     t = text.lower()
     if "permission denied" in t:
-        return "SSH key not accepted. Run setup-ssh-keys.ps1 once for this Pi."
+        return "SSH key not accepted. Add the dashboard's key to this Pi (⋯ → Settings shows the command)."
     if "could not resolve hostname" in t:
         return "Hostname not found. Use the Pi's IP address in its settings."
     if "timed out" in t or "no route to host" in t:
@@ -550,32 +550,132 @@ def quick_command(pi_id):
     return jsonify(start_job(title, pi["name"], lambda job: job.run(cmd, timeout=60), lock).summary())
 
 
+HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")    # hostname, name.local or IPv4
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")                               # Linux user name (never starts with -)
+
+
+def apply_pi_fields(pi, body):
+    """Validate and copy the editable fields of a Pi from a request body."""
+    for key in ("name", "role", "deploy"):
+        if key in body:
+            pi[key] = str(body[key] or "").strip()
+    if "host" in body:
+        host = str(body["host"] or "").strip()
+        if not HOST_RE.match(host):
+            abort(400, f'"{host}" isn\'t a valid host name or IP address')
+        pi["host"] = host
+    if "user" in body:
+        user = str(body["user"] or "").strip()
+        if not USER_RE.match(user):
+            abort(400, f'"{user}" isn\'t a valid user name')
+        pi["user"] = user
+    if "port" in body:
+        port = str(body["port"] or "").strip()
+        if port and not (port.isdigit() and 0 < int(port) < 65536):
+            abort(400, "SSH port must be a number from 1 to 65535")
+        pi["port"] = int(port) if port else None
+    if "services" in body:
+        svcs = [str(x).strip() for x in body["services"] if str(x).strip()]
+        bad = [x for x in svcs if not SERVICE_RE.match(x)]
+        if bad:
+            abort(400, f"Bad service name: {bad[0]}")
+        pi["services"] = svcs
+    if "links" in body:
+        pi["links"] = [{"label": str(l.get("label", "")).strip(), "url": str(l.get("url", "")).strip()}
+                       for l in body["links"] if str(l.get("url", "")).startswith(("http://", "https://"))]
+    if not pi.get("name"):
+        abort(400, "Give the Pi a name")
+    if not pi.get("host") or not pi.get("user"):
+        abort(400, "Host and user are required")
+
+
 @app.put("/api/pis/<pi_id>")
 def edit_pi(pi_id):
     body = request.get_json(force=True)
     with _cfg_lock:
         cfg = load_config()
         pi = find_pi(cfg, pi_id)
-        for key in ("name", "host", "user", "role", "deploy"):
-            if key in body:
-                pi[key] = str(body[key]).strip()
-        if "port" in body:
-            pi["port"] = int(body["port"]) if str(body["port"]).strip() else None
-        if "services" in body:
-            svcs = [s.strip() for s in body["services"] if s.strip()]
-            bad = [s for s in svcs if not SERVICE_RE.match(s)]
-            if bad:
-                abort(400, f"Bad service name: {bad[0]}")
-            pi["services"] = svcs
-        if "links" in body:
-            pi["links"] = [{"label": str(l.get("label", "")).strip(), "url": str(l.get("url", "")).strip()}
-                           for l in body["links"] if str(l.get("url", "")).startswith(("http://", "https://"))]
-        if not pi.get("host") or not pi.get("user"):
-            abort(400, "Host and user are required")
+        apply_pi_fields(pi, body)
         save_config(cfg)
     audit(f"edited settings of {pi_id}")
     threading.Thread(target=refresh_all, daemon=True).start()
     return jsonify(ok=True)
+
+
+@app.post("/api/pis")
+def add_pi():
+    body = request.get_json(force=True)
+    with _cfg_lock:
+        cfg = load_config()
+        pi = {"id": "", "name": "", "role": "", "host": "", "user": "laezy", "port": None,
+              "services": [], "deploy": "", "links": []}
+        apply_pi_fields(pi, body)
+        if any(p["host"] == pi["host"] and p["user"] == pi["user"] for p in cfg["pis"]):
+            abort(409, f"{pi['user']}@{pi['host']} is already on the dashboard")
+        base = re.sub(r"[^a-z0-9]+", "-", pi["name"].lower()).strip("-")[:30] or "pi"
+        pid, n = base, 2
+        while any(p["id"] == pid for p in cfg["pis"]):
+            pid, n = f"{base}-{n}", n + 1
+        pi["id"] = pid
+        cfg["pis"].append(pi)
+        save_config(cfg)
+    audit(f"added Pi {pid} ({pi['user']}@{pi['host']})")
+    threading.Thread(target=refresh_all, daemon=True).start()
+    return jsonify(ok=True, pi=pi)
+
+
+@app.delete("/api/pis/<pi_id>")
+def remove_pi(pi_id):
+    with _cfg_lock:
+        cfg = load_config()
+        pi = find_pi(cfg, pi_id)
+        if pi_id == cfg.get("web_pi"):
+            abort(400, "That's the Pi the dashboard runs on, so it can't be removed.")
+        used = [s["domain"] for s in cfg["sites"] if s["pi"] == pi_id]
+        if used or cfg.get("api", {}).get("pi") == pi_id:
+            abort(400, f"{pi['name']} still hosts {', '.join(used) or 'the API'}. Remove or move those first.")
+        cfg["pis"] = [p for p in cfg["pis"] if p["id"] != pi_id]
+        save_config(cfg)
+    STATUS["pis"].pop(pi_id, None)
+    audit(f"removed Pi {pi_id} from the dashboard")
+    return jsonify(ok=True)
+
+
+@app.get("/api/ssh-key")
+def ssh_public_key():
+    """The dashboard's public SSH key, which a new Pi needs in its ~/.ssh/authorized_keys. Public, not secret."""
+    cfg = load_config()
+    key = cfg.get("ssh", {}).get("key")
+    candidates = [os.path.expanduser(key) + ".pub"] if key else \
+        [os.path.expanduser(f"~/.ssh/{n}.pub") for n in ("id_ed25519", "id_ecdsa", "id_rsa")]
+    for path in candidates:
+        try:
+            return jsonify(key=Path(path).read_text(encoding="utf-8").strip())
+        except OSError:
+            continue
+    abort(404, "No SSH key found for the dashboard. On the web Pi run: ssh-keygen -t ed25519")
+
+
+@app.post("/api/pis/test")
+def test_pi():
+    """Try to log in to a Pi (new or existing) with the dashboard's key and report back in plain words."""
+    body = request.get_json(force=True)
+    probe = {"name": "test", "host": "", "user": ""}
+    apply_pi_fields(probe, {"name": "test", **{k: body.get(k) for k in ("host", "user", "port") if k in body}})
+    cfg = load_config()
+    cmd = ssh_base(cfg, probe) + ["echo \"$(hostname)|$(sudo -n true 2>/dev/null && echo yes || echo no)\""]
+    try:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=20, **POPEN_FLAGS)
+    except subprocess.TimeoutExpired:
+        return jsonify(ok=False, message="No answer within 20 seconds. Check the address and that the Pi is on.")
+    if p.returncode != 0:
+        err = p.stderr.decode("utf-8", "replace").strip()
+        return jsonify(ok=False, message=ssh_hint(err) or (err.splitlines()[-1] if err else f"SSH failed (exit {p.returncode})"))
+    hostname, _, sudo = p.stdout.decode("utf-8", "replace").strip().partition("|")
+    msg = f"Connected to {hostname}."
+    if sudo != "yes":
+        msg += " Note: this user has no passwordless sudo, so restarts and reboots won't work."
+    return jsonify(ok=True, message=msg, hostname=hostname, sudo=sudo == "yes")
 
 
 # --------------------------------------------------------------------------- website actions
@@ -756,7 +856,7 @@ def main():
     os.environ.setdefault("DASHBOARD_DEV", "1")
     app.config["SESSION_COOKIE_SECURE"] = False
     start_background()
-    print(f"Pi Dashboard API on http://localhost:{PORT}  (run `npm start` in web/ for the app)")
+    print(f"Laezy Dashboard API on http://localhost:{PORT}  (run `npm start` in web/ for the app)")
     app.run(host="127.0.0.1", port=PORT, threaded=True, debug=False)
 
 

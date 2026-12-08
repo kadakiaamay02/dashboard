@@ -93,7 +93,7 @@ def check_totp(secret, code, now=None):
     return False
 
 
-def otpauth_uri(username, secret, issuer="Pi Dashboard"):
+def otpauth_uri(username, secret, issuer="Laezy Dashboard"):
     from urllib.parse import quote
     return f"otpauth://totp/{quote(issuer)}:{quote(username)}?secret={secret}&issuer={quote(issuer)}&digits=6&period=30"
 

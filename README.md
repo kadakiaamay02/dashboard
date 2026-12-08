@@ -1,4 +1,4 @@
-# Pi Dashboard
+# Laezy Dashboard
 
 An Angular app, hosted on your web Pi at its own domain, for your three Raspberry Pis and the websites they host:
 
@@ -28,7 +28,7 @@ browser ──https──▶ nginx on the web Pi ─┬─ /        Angular app 
 cd C:\Users\amayk\code\dashboard
 git add -A
 git add --chmod=+x deploy.sh deploy/install.sh server/remote/add-site.sh server/remote/site-deploy.sh
-git commit -m "Pi Dashboard"
+git commit -m "Laezy Dashboard"
 git push
 ```
 
@@ -62,6 +62,17 @@ On a Pi's card, open **⋯ → Settings…** to change any of these:
 | **LED matrix** | The deploy command is a guess too (`cd ~/display && ./deploy.sh`). |
 
 The installer adds the dashboard itself to the websites list. Add your fourth site with **+ Add website → Track a site that's already live**.
+
+## Adding another Raspberry Pi
+
+Press **+ Add a Raspberry Pi**, the dashed card after your Pis.
+
+1. Enter a name, its IP address and its user name.
+2. Copy the one-line command shown in the dialog and paste it once in a terminal on the new Pi. It adds the dashboard's SSH key, which is public, not a password.
+3. Press **Test connection**. It says in plain words whether the dashboard can log in, and whether the user has passwordless sudo for restarts and reboots.
+4. Add the Pi's deploy command and the services to watch, then press **Add Pi**.
+
+To take a Pi off the dashboard, use **⋯ → Settings… → Remove**. Nothing on the Pi changes.
 
 ## Updating the dashboard
 

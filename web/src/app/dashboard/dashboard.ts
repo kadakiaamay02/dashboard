@@ -69,6 +69,7 @@ export class Dashboard implements OnInit, OnDestroy {
 
   openAddSite() { this.addSite().open(); }
   openEdit(pi: Pi) { this.editPi().open(pi); }
+  openAddPi() { this.editPi().openNew(); }
 
   async logout() {
     await this.api.logout().catch(() => {});

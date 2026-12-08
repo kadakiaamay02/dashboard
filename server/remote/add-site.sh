@@ -179,7 +179,7 @@ nginx)
   LISTEN6=""
   grep -rqsE '^[[:space:]]*listen[[:space:]]+\[::\]' /etc/nginx/sites-enabled/ && LISTEN6="    listen [::]:80;"
   cat > "$TMP" <<EOF
-# $DOMAIN - created by the Pi dashboard on $(date '+%Y-%m-%d')
+# $DOMAIN - created by the Laezy Dashboard on $(date '+%Y-%m-%d')
 server {
     listen 80;
 $LISTEN6
@@ -221,7 +221,7 @@ apache2)
   fi
   ALIAS=""; [ "$WWW" = 1 ] && ALIAS="    ServerAlias www.$DOMAIN"
   cat > "$TMP" <<EOF
-# $DOMAIN - created by the Pi dashboard on $(date '+%Y-%m-%d')
+# $DOMAIN - created by the Laezy Dashboard on $(date '+%Y-%m-%d')
 <VirtualHost *:80>
     ServerName $DOMAIN
 $ALIAS

@@ -1,5 +1,5 @@
 <header>
-  <div class="logo"><i></i>Pi Dashboard</div>
+  <div class="logo"><i></i>Laezy Dashboard</div>
   @if (offline()) { <span class="pill bad">offline</span> } @else { <span class="meta">{{ checked() }}</span> }
   <span class="spacer"></span>
   @if (state()?.status?.public_ips?.length) {
@@ -17,6 +17,11 @@
       @for (pi of st.config.pis; track pi.id) {
         <app-pi-card [pi]="pi" [status]="st.status.pis[pi.id]" [busy]="busyTargets().has(pi.name)" (edit)="openEdit($event)" />
       }
+      <button class="add-card" (click)="openAddPi()">
+        <span class="plus">+</span>
+        <b>Add a Raspberry Pi</b>
+        <span class="faint">Watch it, deploy to it and restart its services from here</span>
+      </button>
     </div>
 
     <h2>Websites &amp; API <span class="count">{{ st.config.sites.length }}</span></h2>

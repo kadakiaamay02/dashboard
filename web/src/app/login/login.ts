@@ -6,28 +6,7 @@ import { Api, errorText } from '../api.service';
 @Component({
   selector: 'app-login',
   imports: [FormsModule],
-  template: `
-    <main class="login">
-      <form class="card login-card" (ngSubmit)="submit()">
-        <div class="logo"><i></i>Pi Dashboard</div>
-        @if (notConfigured()) {
-          <p class="note warn">No login has been set up yet. On the web Pi run:<br>
-            <code>cd ~/dashboard/server &amp;&amp; .venv/bin/python manage.py setup</code></p>
-        }
-        <label for="u">Username</label>
-        <input id="u" name="username" [(ngModel)]="username" autocomplete="username" required autofocus>
-        <label for="p">Password</label>
-        <input id="p" name="password" type="password" [(ngModel)]="password" autocomplete="current-password" required>
-        <label for="c">Code from your authenticator app</label>
-        <input id="c" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code"
-               maxlength="7" placeholder="123 456" class="code" required>
-        @if (error()) { <p class="note bad">{{ error() }}</p> }
-        <button class="btn primary wide" type="submit" [disabled]="busy()">
-          @if (busy()) { <span class="spin"></span> } Sign in
-        </button>
-      </form>
-    </main>
-  `,
+  templateUrl: './login.html',
 })
 export class Login {
   private api = inject(Api);

@@ -1,4 +1,4 @@
-# Starts the Pi Dashboard and opens it in your browser.
+# Starts the Laezy Dashboard and opens it in your browser.
 #   Right-click > Run with PowerShell, or from a terminal:  .\start-dashboard.ps1
 # First run creates a private Python environment (.venv) and installs Flask into it.
 $ErrorActionPreference = 'Stop'

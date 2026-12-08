@@ -18,7 +18,7 @@ const signedIn: CanActivateFn = async () => {
 };
 
 export const routes: Routes = [
-  { path: '', component: Dashboard, canActivate: [signedIn], title: 'Pi Dashboard' },
-  { path: 'login', component: Login, title: 'Sign in · Pi Dashboard' },
+  { path: '', component: Dashboard, canActivate: [signedIn], title: 'Laezy Dashboard' },
+  { path: 'login', component: Login, title: 'Sign in · Laezy Dashboard' },
   { path: '**', redirectTo: '' },
 ];

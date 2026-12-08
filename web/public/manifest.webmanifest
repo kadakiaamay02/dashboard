@@ -1,6 +1,6 @@
 {
   "id": "/",
-  "name": "Pi Dashboard",
+  "name": "Laezy Dashboard",
   "short_name": "Pi Dash",
   "description": "Watch and deploy your Raspberry Pis and the websites they host.",
   "start_url": "/",

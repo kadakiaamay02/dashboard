@@ -5,15 +5,7 @@ import { SwUpdate } from '@angular/service-worker';
 @Component({
   selector: 'app-root',
   imports: [RouterOutlet],
-  template: `
-    <router-outlet />
-    @if (updateReady()) {
-      <div class="update-bar">
-        A new version of the dashboard is ready.
-        <button class="btn small primary" (click)="reload()">Reload</button>
-      </div>
-    }
-  `,
+  templateUrl: './app.html',
 })
 export class App {
   /** True once a newer build (after a deploy) has been downloaded in the background. */

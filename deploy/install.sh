@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time install of the Pi Dashboard on the web Pi. Run it ON that Pi, in a terminal (it asks questions):
+# One-time install of the Laezy Dashboard on the web Pi. Run it ON that Pi, in a terminal (it asks questions):
 #
 #   git clone https://github.com/<you>/dashboard.git ~/dashboard
 #   cd ~/dashboard && bash deploy/install.sh --domain dash.example.com --email you@gmail.com
@@ -118,7 +118,7 @@ UNIT="/etc/systemd/system/pi-dashboard.service"
 TMP="$(mktemp)"
 cat > "$TMP" <<EOF
 [Unit]
-Description=Pi Dashboard API
+Description=Laezy Dashboard API
 After=network-online.target
 Wants=network-online.target
 

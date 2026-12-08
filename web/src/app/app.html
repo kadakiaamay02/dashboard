@@ -1,0 +1,7 @@
+<router-outlet />
+@if (updateReady()) {
+  <div class="update-bar">
+    A new version of the dashboard is ready.
+    <button class="btn small primary" (click)="reload()">Reload</button>
+  </div>
+}

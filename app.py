@@ -1,5 +1,5 @@
 """
-Pi Dashboard - one page to watch and run your Raspberry Pis and the websites they host.
+Laezy Dashboard - one page to watch and run your Raspberry Pis and the websites they host.
 
 Runs on your PC (not on a Pi) and talks to the Pis over SSH with your existing keys.
 Start it with start-dashboard.ps1, or:  python app.py   then open http://localhost:8765
@@ -634,7 +634,7 @@ def main():
     load_config()
     threading.Thread(target=refresher, daemon=True).start()
     url = f"http://localhost:{PORT}"
-    print(f"Pi Dashboard running at {url}  (Ctrl+C to stop)")
+    print(f"Laezy Dashboard running at {url}  (Ctrl+C to stop)")
     if "--open" in sys.argv:
         import webbrowser
         threading.Timer(1.0, webbrowser.open, [url]).start()
