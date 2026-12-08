@@ -8,10 +8,12 @@ It reaches every Pi over SSH, including the one it runs on. Nothing is installed
 the helper scripts in remote/ are streamed over SSH each time. Every /api call except login needs
 a signed-in session (password + authenticator code, see auth.py / manage.py).
 """
+import collections
 import concurrent.futures as cf
 import datetime as dt
 import json
 import os
+import queue
 import re
 import shlex
 import socket
@@ -30,6 +32,7 @@ from pathlib import Path
 from flask import Flask, Response, abort, jsonify, request, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+import ai
 import auth
 import streams
 
@@ -1179,6 +1182,447 @@ def job_text(job_id):
     return jsonify(job.summary() | {"lines": job.lines})
 
 
+# --------------------------------------------------------------------------- AI (a local model, see ai.py)
+
+class RemoteError(Exception):
+    pass
+
+
+def run_py(cfg, pi, script, args=(), sudo=False, timeout=60):
+    """Run remote/<script> on a Pi (python3, script on stdin) and return the JSON it prints last."""
+    py = "sudo -n python3" if sudo else "python3"
+    cmd = ssh_base(cfg, pi) + [f"{py} - " + " ".join(shlex.quote(str(a)) for a in args)]
+    body = (REMOTE / script).read_bytes().replace(b"\r\n", b"\n")
+    try:
+        p = subprocess.run(cmd, input=body, capture_output=True, timeout=timeout, **POPEN_FLAGS)
+    except subprocess.TimeoutExpired:
+        raise RemoteError(f"{pi['name']} took too long to answer.")
+    if p.returncode != 0:
+        err = p.stderr.decode("utf-8", "replace").strip()
+        raise RemoteError(ssh_hint(err) or (err.splitlines()[-1] if err else f"{script} failed on {pi['name']}"))
+    try:
+        return json.loads(p.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RemoteError(f"{pi['name']} sent back something unexpected.")
+
+
+def sse(event, data):
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def stream_answer(cfg, system, prompt, what, before=(), max_tokens=300):
+    """Server-sent events: any `before` events, then the answer as it's written (event: text),
+    then `done` or `error`. Closing the page stops the model."""
+    if ai.busy():
+        abort(409, f"The AI is busy with {ai.busy()}. Try again in a minute.")
+    q = queue.Queue()
+    cancel = threading.Event()
+
+    def on_text(t):
+        if cancel.is_set():
+            raise ai.AIError("Stopped")
+        q.put(("text", t))
+
+    def work():
+        try:
+            q.put(("done", {"text": ai.generate(cfg, system, prompt, on_text, max_tokens, what)}))
+        except ai.AIError as e:
+            q.put(("error", {"error": str(e)}))
+        except Exception as e:                     # never leave the page waiting
+            q.put(("error", {"error": f"{type(e).__name__}: {e}"}))
+
+    def gen():
+        for ev, data in before:
+            yield sse(ev, data)
+        threading.Thread(target=work, daemon=True).start()
+        try:
+            while True:
+                try:
+                    kind, val = q.get(timeout=15)
+                except queue.Empty:
+                    yield ": still thinking\n\n"          # keeps nginx/Apache from timing out while the model loads
+                    continue
+                yield sse(kind, val)
+                if kind != "text":
+                    return
+        finally:
+            cancel.set()
+
+    return Response(gen(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/ai/status")
+def ai_status():
+    cfg = load_config()
+    out = ai.status(cfg)
+    pi = next((p for p in cfg["pis"] if p["id"] == out["pi"]), None)
+    out["pi_name"] = pi["name"] if pi else out["pi"]
+    return jsonify(out)
+
+
+AI_MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?$")
+
+
+@app.post("/api/ai/setup")
+def ai_setup():
+    cfg = load_config()
+    s = ai.settings(cfg)
+    pi = find_pi(cfg, s["pi"])
+    body = request.get_json(silent=True) or {}
+    remove = bool(body.get("remove"))
+    model = str(body.get("model") or s["model"]).strip().lower()
+    memory = str(body.get("memory") or s.get("memory") or "4G").strip().upper()
+    if not remove and not AI_MODEL_RE.match(model):
+        abort(400, "That doesn't look like an Ollama model name (e.g. qwen3.5:2b)")
+    if not re.match(r"^\d+[MG]$", memory):
+        abort(400, "Memory limit should look like 4G")
+    cmd, stdin = script_cmd(cfg, pi, "ai-setup.sh", ["remove"] if remove else [model, memory])
+
+    def run(job):
+        rc = job.run(cmd, stdin, timeout=3600)
+        if rc == 0 and not remove and model != s["model"]:
+            with _cfg_lock:
+                c = load_config()
+                c.setdefault("ai", {})["model"] = model
+                save_config(c)
+            job.log(f"  ✓ The dashboard now uses {model}")
+        return rc
+
+    title = "Remove AI" if remove else f"Set up AI ({model})"
+    return jsonify(start_job(title, pi["name"], run, pi["id"]).summary())
+
+
+@app.post("/api/ai/explain")
+def ai_explain():
+    """Explain a finished job's output, or a service's recent log, in plain English."""
+    cfg = load_config()
+    body = request.get_json(force=True) or {}
+    kind = body.get("kind")
+    if ai.busy():
+        abort(409, f"The AI is busy with {ai.busy()}. Try again in a minute.")
+    if kind == "job":
+        job = JOBS.get(str(body.get("id"))) or abort(404, "That job is no longer in memory.")
+        if job.rc is None:
+            abort(409, "Wait for it to finish first.")
+        outcome = "It succeeded." if job.rc == 0 else f"It FAILED with exit code {job.rc}."
+        head = f"The command “{job.title}” ran on {job.target}. {outcome}"
+        text = ai.excerpt(job.lines[1:])               # line 0 is our own "$ title" header
+        what = f"explaining “{job.title}”"
+    elif kind == "service":
+        pi = find_pi(cfg, body.get("pi"))
+        name = str(body.get("name") or "")
+        if not SERVICE_RE.match(name):
+            abort(400, "Bad service name")
+        q = shlex.quote(name)
+        remote = (f"systemctl show {q} -p ActiveState,SubState,Result,ExecMainStatus,NRestarts,Description --no-pager; "
+                  f"echo ---; (sudo -n journalctl -u {q} -n 150 --no-pager -o short 2>/dev/null"
+                  f" || journalctl -u {q} -n 150 --no-pager -o short)")
+        try:
+            p = subprocess.run(ssh_base(cfg, pi) + [remote], capture_output=True, timeout=30, **POPEN_FLAGS)
+        except subprocess.TimeoutExpired:
+            abort(504, f"{pi['name']} took too long to answer.")
+        out = p.stdout.decode("utf-8", "replace")
+        if p.returncode == 255:
+            abort(502, ssh_hint(p.stderr.decode("utf-8", "replace")) or "Couldn't reach the Pi")
+        props, _, log = out.partition("---\n")
+        state = dict(ln.split("=", 1) for ln in props.splitlines() if "=" in ln)
+        desc = f" ({state['Description']})" if state.get("Description") else ""
+        head = (f"The systemd service {name}{desc} on {pi['name']} is "
+                f"{state.get('ActiveState', '?')}/{state.get('SubState', '?')}, result={state.get('Result', '?')}, "
+                f"exit status {state.get('ExecMainStatus', '?')}, restarted {state.get('NRestarts', '0')} times.")
+        text = ai.excerpt(log.splitlines())
+        what = f"explaining {name}"
+    else:
+        abort(400, "Say what to explain")
+    if not text.strip():
+        text = "(no output)"
+    audit(what)
+    return stream_answer(cfg, ai.EXPLAIN_SYSTEM, f"{head}\n\nOutput:\n{text}", what)
+
+
+# ------------------------------------------------------------------ morning summary
+
+DIGEST_DIR = LOG_DIR / "digests"
+_digest_lock = threading.Lock()
+_digest_state = {"step": None, "error": None}
+
+
+def _hm(ts):
+    return dt.datetime.fromtimestamp(ts).strftime("%H:%M")
+
+
+def times(n):
+    return "once" if n == 1 else "twice" if n == 2 else f"{n} times"
+
+
+def nfc_facts(nfc):
+    """The NFC alarm's last 24 hours, from its own activity log, in a few plain lines."""
+    events = nfc.get("events") or []
+    if not events:
+        return ["Alarm: no activity logged in the last 24 hours."]
+    by = collections.defaultdict(list)
+    for e in events:
+        by[e.get("kind")].append(e)
+    out = []
+    if by["intrusion"]:
+        last = by["intrusion"][-1]
+        out.append(f"ALARM INTRUSION alerts: {len(by['intrusion'])} (last at {_hm(last['ts'])}"
+                   + (f", {last.get('who')}" if last.get("who") else "") + ")")
+    arms = [e for e in events if e.get("kind") in ("armed", "disarmed")]
+    if arms:
+        last = arms[-1]
+        who = " by " + last["who"] if last.get("who") else ""
+        out.append(f"Alarm: armed {times(len(by['armed']))} and disarmed {times(len(by['disarmed']))}; "
+                   f"last change: {last['kind']} at {_hm(last['ts'])}{who}")
+    if by["denied"]:
+        n = len(by["denied"])
+        out.append(f"Alarm: {n} tap{'' if n == 1 else 's'} from unknown tags refused (last at {_hm(by['denied'][-1]['ts'])})")
+    if by["error"]:
+        last = by["error"][-1]
+        out.append(f"Alarm reader errors: {len(by['error'])} (last: {last.get('detail') or 'unknown'} at {_hm(last['ts'])})")
+    if by["door"]:
+        doors = collections.Counter(e.get("who") or "a door" for e in by["door"])
+        out.append("Door alerts from the alarm: " + ", ".join(f"{d} ×{n}" for d, n in doors.most_common(3)))
+    if by["webhook"]:
+        out.append(f"Alarm: {len(by['webhook'])} tag actions ran")
+    return out
+
+
+def recent_job_facts(hours=24):
+    since = time.time() - hours * 3600
+    runs, failed = 0, []
+    for f in sorted(LOG_DIR.glob("*.log")):
+        try:
+            if f.stat().st_mtime < since or f.name == "audit.log":
+                continue
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        if not lines or not lines[-1].startswith("[exit "):
+            continue
+        runs += 1
+        if lines[-1] != "[exit 0]":
+            title = re.sub(r"^\$ (.*?)\s+\[.*$", r"\1", lines[0])
+            failed.append(title)
+    if not runs:
+        return []
+    if not failed:
+        return [f"Dashboard: {runs} deploys/actions ran, all succeeded"]
+    return [f"Dashboard: {len(failed)} of {runs} actions FAILED: " + "; ".join(dict.fromkeys(failed))[:300]]
+
+
+def build_digest_facts(cfg):
+    problems, fine = [], []
+    pis = {p["id"]: p for p in cfg["pis"]}
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        remote = {pid: ex.submit(run_py, cfg, pi, "digest.py", [24], False, 90)
+                  for pid, pi in pis.items() if (STATUS["pis"].get(pid) or {}).get("online")}
+    alarm = []
+    for pid, pi in pis.items():
+        st = STATUS["pis"].get(pid) or {}
+        name = pi["name"]
+        if not st.get("online"):
+            problems.append(f"{name} Pi is OFFLINE ({st.get('error') or 'no answer'})")
+            continue
+        notes = []
+        if (st.get("disk_used_pct") or 0) >= 85:
+            notes.append(f"disk {st['disk_used_pct']}% full")
+        if (st.get("temp_c") or 0) >= 75:
+            notes.append(f"running hot at {st['temp_c']}°C")
+        if st.get("throttled") not in (None, "", "0x0"):
+            notes.append("has had power or heat throttling")
+        if st.get("reboot_needed"):
+            notes.append("needs a restart to finish updates")
+        down = [s for s, v in (st.get("services") or {}).items() if v.get("state") not in ("active", None)]
+        if down:
+            notes.append("watched services not running: " + ", ".join(down))
+        try:
+            r = remote[pid].result()
+        except (KeyError, RemoteError) as e:
+            r = {}
+            notes.append(f"couldn't read its logs ({e})" if isinstance(e, RemoteError) else "")
+        failed = [u for u in r.get("failed", []) if u not in down]
+        if failed:
+            notes.append("failed services: " + ", ".join(failed[:6]))
+        errs = r.get("errors") or {}
+        if errs.get("count"):
+            top = "; ".join(f"{t['unit']}: {t['message'][:90]} (×{t['times']})" for t in errs.get("top", [])[:3])
+            (problems if errs["count"] >= 20 else fine).append(
+                f"{name}: {errs['count']} errors in its system log in 24h. Most common: {top}")
+        if "nfc" in r:
+            alarm = nfc_facts(r["nfc"])
+        notes = [n for n in notes if n]
+        if notes:
+            problems.append(f"{name}: " + "; ".join(notes))
+        else:
+            fine.append(f"{name}: online, {st.get('temp_c', '?')}°C, disk {st.get('disk_used_pct', '?')}%, "
+                        f"memory {st.get('mem_used_pct', '?')}%")
+        if st.get("updates"):
+            fine.append(f"{name}: {st['updates']} system updates waiting")
+    up = 0
+    for site in cfg["sites"]:
+        d, st = site["domain"], STATUS["sites"].get(site["domain"]) or {}
+        if not st:
+            continue
+        if not st.get("up"):
+            problems.append(f"WEBSITE DOWN: {d} ({(st.get('https') or {}).get('error') or 'no answer'})")
+        else:
+            up += 1
+        days = (st.get("cert") or {}).get("days")
+        if days is not None and days < 21:
+            problems.append(f"HTTPS certificate for {d} expires in {days} days")
+        elif days is None and st.get("up"):
+            problems.append(f"{d} has no valid HTTPS certificate")
+    if cfg["sites"]:
+        fine.append(f"{up} of {len(cfg['sites'])} websites are up")
+    api = STATUS.get("api")
+    if cfg.get("api", {}).get("url") and api is not None:
+        (fine if (api.get("code") or 0) and api["code"] < 400 else problems).append(
+            f"{cfg['api'].get('name', 'API')}: " + (f"answering in {api.get('ms')} ms" if api.get("code") else f"DOWN ({api.get('error')})"))
+    return problems + alarm + recent_job_facts() + fine
+
+
+def latest_digest():
+    files = sorted(DIGEST_DIR.glob("*.json"))
+    if not files:
+        return None
+    try:
+        return json.loads(files[-1].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_digest(scheduled=False):
+    if not _digest_lock.acquire(blocking=False):
+        return
+    try:
+        cfg = load_config()
+        s = ai.settings(cfg)
+        _digest_state.update(step="Collecting facts from your Pis", error=None)
+        facts = build_digest_facts(cfg)
+        today = dt.date.today().isoformat()
+        rec = {"date": today, "created": time.time(), "facts": facts, "text": None, "model": s["model"],
+               "scheduled": scheduled}
+        _digest_state["step"] = "Writing the summary"
+        try:
+            rec["text"] = ai.generate(cfg, ai.DIGEST_SYSTEM, "Facts:\n" + "\n".join(f"- {f}" for f in facts),
+                                      max_tokens=280, what="the morning summary", wait=300)
+        except ai.AIError as e:
+            rec["ai_error"] = str(e)
+        DIGEST_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = DIGEST_DIR / f"{today}.tmp"
+        tmp.write_text(json.dumps(rec, indent=1), encoding="utf-8")
+        os.replace(tmp, DIGEST_DIR / f"{today}.json")
+        for old in sorted(DIGEST_DIR.glob("*.json"))[:-30]:
+            old.unlink(missing_ok=True)
+        if scheduled and s.get("digest_email"):
+            email_digest(s["digest_email"], rec)
+    except Exception as e:
+        _digest_state["error"] = f"{type(e).__name__}: {e}"
+        print("digest failed:", e, file=sys.stderr)
+    finally:
+        _digest_state["step"] = None
+        _digest_lock.release()
+
+
+def email_digest(to, rec):
+    body = (rec.get("text") or "(The AI couldn't write a summary: " + rec.get("ai_error", "?") + ")") \
+        + "\n\nThe facts it was given:\n" + "\n".join(f"- {f}" for f in rec["facts"]) + "\n"
+    try:
+        subprocess.run(["mail", "-s", f"Laezy Dashboard · {rec['date']}", to], input=body.encode(),
+                       timeout=30, check=True, capture_output=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        print("digest email failed:", e, file=sys.stderr)
+
+
+def digest_scheduler():
+    """Writes the summary once a day, at ai.digest_hour (default 7 AM; null turns it off)."""
+    while True:
+        time.sleep(60)
+        try:
+            s = ai.settings(load_config())
+            hour = s.get("digest_hour")
+            if hour is None or hour is False or not STATUS.get("refreshed"):
+                continue
+            if dt.datetime.now().hour >= int(hour) and not (DIGEST_DIR / f"{dt.date.today().isoformat()}.json").exists():
+                write_digest(scheduled=True)
+        except Exception as e:
+            print("digest scheduler:", e, file=sys.stderr)
+
+
+@app.get("/api/ai/digest")
+def get_digest():
+    return jsonify({"latest": latest_digest(), "writing": _digest_state["step"], "error": _digest_state["error"]})
+
+
+@app.post("/api/ai/digest")
+def new_digest():
+    if _digest_lock.locked():
+        abort(409, "Already writing one")
+    audit("write morning summary")
+    threading.Thread(target=write_digest, daemon=True).start()
+    time.sleep(0.05)
+    return jsonify({"writing": _digest_state["step"] or "Starting"}), 202
+
+
+# ------------------------------------------------------------------ website visitors
+
+def plural(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def visitor_facts(st, shared):
+    days = st["days"]
+    period = "the last 24 hours" if days <= 1 else f"the last {days:g} days"
+    f = [f"Website {st['domain']}, {period}.",
+         f"{plural(st['visitors'], 'different visitor')} (people, not bots) viewed {plural(st['page_views'], 'page')}.",
+         f"{st['requests']} requests in total, of which {st['bot_requests']} were bots and {st['hack_attempts']} "
+         "were automated hacking probes (e.g. looking for WordPress or .env files)."]
+    if st["top_pages"]:
+        f.append("Most viewed: " + ", ".join(f"{p} ({n})" for p, n in st["top_pages"]))
+    if st["top_referrers"]:
+        f.append("Visitors came from: " + ", ".join(f"{h} ({n})" for h, n in st["top_referrers"]))
+    else:
+        f.append("No visits came from links on other sites (direct visits or bookmarks).")
+    if st["missing_pages"]:
+        f.append("Missing pages people asked for (404): " + ", ".join(f"{p} ({n})" for p, n in st["missing_pages"]))
+    errors = st["status"].get("5xx", 0)
+    if errors:
+        f.append(f"{errors} requests failed with a server error (5xx).")
+    if st.get("busiest_hour") is not None:
+        f.append(f"Busiest hour: {st['busiest_hour']}:00.")
+    if shared and not st.get("split_by_site"):
+        f.append("Note: this log is shared with other sites on the Pi, so the numbers include them.")
+    return f
+
+
+@app.post("/api/sites/<domain>/visitors")
+def site_visitors(domain):
+    cfg = load_config()
+    site = find_site(cfg, domain)
+    pi = find_pi(cfg, site["pi"])
+    days = 7 if (request.get_json(silent=True) or {}).get("days") == 7 else 1
+    if ai.busy():
+        abort(409, f"The AI is busy with {ai.busy()}. Try again in a minute.")
+    try:
+        info = run_py(cfg, pi, "site.py", [domain], sudo=True, timeout=45)
+        logs = [l for l in info.get("logs", []) if l.get("kind") == "access"]
+        if not logs:
+            abort(404, "No access log found for this site.")
+        stats = run_py(cfg, pi, "visitors.py", [domain, days] + [l["path"] for l in logs], sudo=True, timeout=120)
+    except RemoteError as e:
+        abort(502, str(e))
+    shared = any(l.get("shared") for l in logs)
+    stats["shared_log"] = shared and not stats.get("split_by_site")
+    if not stats["requests"]:
+        return Response(sse("stats", stats) + sse("done", {"text": "No visits in this period."}),
+                        mimetype="text/event-stream")
+    facts = visitor_facts(stats, shared)
+    audit(f"visitor summary {domain}")
+    return stream_answer(cfg, ai.VISITORS_SYSTEM, "\n".join(facts), f"summarising {domain}'s visitors",
+                         before=[("stats", stats)], max_tokens=200)
+
+
 # --------------------------------------------------------------------------- main
 
 _started = threading.Event()
@@ -1190,6 +1634,7 @@ def start_background():
         _started.set()
         load_config()
         threading.Thread(target=refresher, daemon=True).start()
+        threading.Thread(target=digest_scheduler, daemon=True).start()
 
 
 def main():

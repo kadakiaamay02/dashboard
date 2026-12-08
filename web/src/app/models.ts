@@ -166,3 +166,23 @@ export interface SiteInfo {
 }
 
 export type SiteAction = 'maintenance-on' | 'maintenance-off' | 'rollback' | 'renew' | 'www' | 'delete';
+
+export interface AiStatus {
+  model: string; pi: string; pi_name: string; url: string;
+  running: boolean; installed: boolean; version?: string;
+  loaded: { name: string; size: number; until: string } | null;
+  models: { name: string; size: number }[];
+  busy: string | null; digest_hour: number | null;
+}
+
+export interface Digest {
+  date: string; created: number; facts: string[]; text: string | null; model: string;
+  ai_error?: string; scheduled?: boolean;
+}
+
+export interface VisitorStats {
+  domain: string; days: number; requests: number; visitors: number; page_views: number;
+  bot_requests: number; hack_attempts: number; top_pages: [string, number][]; top_referrers: [string, number][];
+  status: Record<string, number>; missing_pages: [string, number][]; top_probes: [string, number][];
+  busiest_hour: number | null; shared_log?: boolean;
+}

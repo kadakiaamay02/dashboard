@@ -7,11 +7,21 @@
     <span class="t">{{ cur?.title || 'Console' }}</span>
     @if (cur?.target) { <span class="meta">· {{ cur?.target }}</span> }
     <span class="spacer"></span>
+    @if (cur && !cur.running && api.ai()?.installed && explainedJob() !== cur.id) {
+      <button class="btn small ai-btn" (click)="explain($event)" [title]="cur.rc === 0 ? 'Summarise what this did' : 'Explain what went wrong'">
+        ✦ {{ cur.rc === 0 ? 'Summarise' : 'Explain' }}
+      </button>
+    }
     <span class="meta">{{ jobs.open() ? '▼ hide' : '▲ show' }}</span>
   </div>
   <div class="con-body">
-    <pre #out class="out">@if (!cur) {<span class="cmd">Output from deploys and other actions appears here.</span>}@for (l of jobs.lines(); track $index) {<span [class]="l.kind">{{ l.text }}</span>
+    <div class="con-main">
+      <pre #out class="out">@if (!cur) {<span class="cmd">Output from deploys and other actions appears here.</span>}@for (l of jobs.lines(); track $index) {<span [class]="l.kind">{{ l.text }}</span>
 }</pre>
+      @if (cur && explainedJob() === cur.id) {
+        <div class="con-ai"><app-ai-answer [run]="ai" [title]="cur.rc === 0 ? 'What it did' : 'What went wrong'" (closed)="closeExplain()" /></div>
+      }
+    </div>
     <div class="history">
       @for (j of api.state()?.jobs ?? []; track j.id) {
         <button [class.sel]="j.id === cur?.id" (click)="jobs.watch(j)">

@@ -7,6 +7,7 @@ An Angular app, hosted on your web Pi at its own domain, for your three Raspberr
 - **Add a new website from a form.** The web server config, git clone, build and HTTPS certificate are all done for you.
 - **Websites and the API:** status, response time, days left on the HTTPS certificate, and whether DNS points at your Pi.
 - **No more SSH sessions:** a terminal in the browser, services with live logs, a file editor, and a page per website with rollback and a maintenance switch.
+- **A small AI on your own Pi:** it explains failed deploys and services, writes a morning summary, and sums up each site's visitors. Nothing leaves your network.
 - **Sign-in:** a password plus a 6-digit code from an authenticator app. Every action is written to an audit log.
 
 ```
@@ -119,6 +120,54 @@ And buttons for:
 | **Add www + redirect** | Adds `www.<domain>` to the web server and the certificate, and redirects it to the bare domain. Add a DNS record for `www` first. |
 | **Delete from the Pi** | Type the domain to confirm. Removes the web server config and certificate, moves the published files to `~/.pi-dashboard-backups/deleted-sites/`, and leaves the source code. |
 
+## The assistant (a local AI)
+
+A small open-source model runs on the web Pi through [Ollama](https://ollama.com). It only writes about text the dashboard hands it, such as a log or a list of facts. It never runs commands or makes decisions, and nothing is sent to an outside service.
+
+**Set it up:** press **Set up** on the Assistant card at the top of the dashboard. On the web Pi, `server/remote/ai-setup.sh` then:
+- installs Ollama and downloads `qwen3.5:2b` (about 2.7 GB, once)
+- limits it so your websites stay quick: it listens on the Pi only (127.0.0.1), uses at most 3 of the 4 cores and 4 GB of memory, runs at low priority, and unloads after 5 idle minutes
+- tests it and shows how fast it writes
+
+**What it does:**
+
+| Where | What you get |
+| --- | --- |
+| **Console** | When an action finishes, **✦ Explain** (or **✦ Summarise**) says what happened and what to try next. Long logs are trimmed to the lines that matter first. |
+| **Services** | **✦ Explain** on a failed service reads its recent log and says why it stopped. |
+| **Assistant card** | A summary written every morning at 7: problems first (Pis offline, failed services, sites down, certificates expiring, failed deploys), then the alarm's night from the NFC reader's activity log, then what's fine. **Show the facts it used** lists exactly what it was given. |
+| **Website pages** | **✦ Summarise visitors** counts the last 24 hours or 7 days from the access log: people, page views, bots, hacking probes, top pages, where visitors came from, missing pages. Then it writes a few sentences. IP addresses never leave the Pi. |
+| **LED matrix** | A short line about each plane, like “Off to Doha on a Dreamliner”, written by your API (see below). |
+
+Answers take a while on a Pi: up to a minute for the first one while the model loads, then a few words a second. The model is small, so check commands before you run them.
+
+**Settings** (optional, in `server/config.json`):
+
+```json
+"ai": { "model": "qwen3.5:2b", "digest_hour": 7, "digest_email": "" }
+```
+
+- `model`: any model from [ollama.com/library](https://ollama.com/library). **Change model** on the card downloads it and switches. `qwen3.5:0.8b` is fastest; `gemma4:e2b` writes better but needs more memory.
+- `digest_hour`: when the morning summary is written. `null` turns it off.
+- `digest_email`: also email it to this address, using the Pi's `mail` command like your deploy emails.
+
+**Remove** on the card stops Ollama and deletes the models.
+
+### Flight captions on the LED matrix
+
+Your API (`Unifi-API/app.py`) asks the same model for one line about each plane overhead, using only facts it already has: airline, aircraft, route, altitude, distance left. The line is checked before the matrix shows it, and it's dropped if it's too long, has symbols, or mentions a number or place that isn't in the facts. When there's no caption, the matrix shows its usual numbers. On the matrix, the caption scrolls in place of the V/R row.
+
+Captions are written in the background, at most 30 an hour, and not between 10 PM and 6 AM. You can change this in the API's `.env` (all optional):
+
+```
+AI_CAPTIONS=1
+AI_MODEL=qwen3.5:2b
+CAPTIONS_PER_HOUR=30
+CAPTION_QUIET_HOURS=22-6
+```
+
+To see what it's been writing and why a plane has no caption, open `/caption-status` on your API.
+
 ## Updating the dashboard
 
 Push to GitHub, then press **Deploy** on the dashboard's own row. You can also run `bash ~/dashboard/deploy.sh` on the Pi. A deploy:
@@ -171,10 +220,11 @@ cd ..\web; npm install; npm start         # app on http://localhost:4200, /api i
 
 | Path | What it is |
 | --- | --- |
-| `web/` | The Angular app: `dashboard`, `pi-card`, `sites-table`, `site-page`, `terminal`, `services-page`, `files-page`, `console`, `add-site`, `edit-pi`, `login` |
+| `web/` | The Angular app: `dashboard`, `assistant`, `ai-answer`, `pi-card`, `sites-table`, `site-page`, `terminal`, `services-page`, `files-page`, `console`, `add-site`, `edit-pi`, `login` |
 | `server/app.py` | The API: status polling every 30 s, actions, live output streaming |
 | `server/streams.py` | Browser terminals and live logs (an SSH session per tab, streamed to the page) |
+| `server/ai.py` | Talks to the local model: one answer at a time, log trimming, the prompts |
 | `server/auth.py`, `server/manage.py` | Password and authenticator login |
-| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh` |
+| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh`, `ai-setup.sh`, `digest.py`, `visitors.py` |
 | `deploy/install.sh` | One-time install on the web Pi |
 | `deploy.sh` | Updates the dashboard itself |

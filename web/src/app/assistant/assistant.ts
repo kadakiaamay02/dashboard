@@ -1,0 +1,100 @@
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { blocks } from '../ai-answer/ai-run';
+import { Api, errorText } from '../api.service';
+import { ago } from '../format';
+import { Jobs } from '../jobs.service';
+import { Digest } from '../models';
+import { Toast } from '../toast.service';
+
+/** The dashboard's AI card: this morning's summary, and setting the model up. */
+@Component({
+  selector: 'app-assistant',
+  templateUrl: './assistant.html',
+})
+export class Assistant implements OnInit, OnDestroy {
+  protected api = inject(Api);
+  private jobs = inject(Jobs);
+  private toast = inject(Toast);
+
+  readonly ai = this.api.ai;
+  readonly digest = signal<Digest | null>(null);
+  readonly writing = signal<string | null>(null);
+  readonly loaded = signal(false);
+  readonly showFacts = signal(false);
+  readonly collapsed = signal(this.stored('assistant-collapsed') === '1');
+  readonly blocks = computed(() => blocks(this.digest()?.text ?? ''));
+  readonly settingUp = computed(() => !!this.api.state()?.jobs.some((j) => j.running && j.title.includes(' AI')));
+  readonly when = computed(() => {
+    const d = this.digest();
+    if (!d) return '';
+    const today = new Date().toLocaleDateString('en-CA');
+    const hour = new Date(d.created * 1000).getHours();
+    const part = hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';
+    return d.date === today ? `This ${part}` : new Date(d.created * 1000).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  });
+  readonly hourLabel = computed(() => {
+    const h = this.ai()?.digest_hour;
+    return h == null ? null : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  });
+  readonly ago = ago;
+  gb(n: number) { return (n / 1e9).toFixed(1); }
+  private timer?: ReturnType<typeof setTimeout>;
+
+  ngOnInit() { this.poll(); }
+  ngOnDestroy() { clearTimeout(this.timer); }
+
+  /** Every minute; every 3 seconds while a summary is being written. */
+  private async poll() {
+    clearTimeout(this.timer);
+    try {
+      const [, d] = await Promise.all([this.api.loadAi(), this.api.digest()]);
+      this.digest.set(d.latest);
+      const wasWriting = this.writing();
+      this.writing.set(d.writing);
+      if (wasWriting && !d.writing && d.error) this.toast.show(`The summary failed: ${d.error}`);
+    } catch { /* offline: the dashboard says so */ }
+    this.loaded.set(true);
+    this.timer = setTimeout(() => this.poll(), this.writing() || this.settingUp() ? 3000 : 60_000);
+  }
+
+  async write() {
+    try {
+      const r = await this.api.newDigest();
+      this.writing.set(r.writing);
+      this.collapsed.set(false);
+      this.poll();
+    } catch (e) { this.toast.show(errorText(e)); }
+  }
+
+  async setup(model?: string) {
+    const st = this.ai();
+    const m = model ?? st?.model ?? 'qwen3.5:2b';
+    const where = st?.pi_name ?? 'the web server Pi';
+    const ok = confirm(
+      `Set up the AI on ${where}?\n\n` +
+      `It installs Ollama and downloads ${m} (a few GB, once). While it answers, it uses up to 3 of the 4 CPU cores ` +
+      `and at most 4 GB of memory, and it unloads after 5 idle minutes. It only listens on the Pi itself.`);
+    if (!ok) return;
+    try { this.jobs.watch(await this.api.aiSetup({ model: m })); this.api.load(); setTimeout(() => this.poll(), 3000); }
+    catch (e) { this.toast.show(e); }
+  }
+
+  changeModel() {
+    const m = prompt('Which Ollama model? For example qwen3.5:2b (default), qwen3.5:0.8b (fastest), or gemma4:e2b (better, needs more memory).',
+      this.ai()?.model ?? 'qwen3.5:2b');
+    if (m && m.trim()) this.setup(m.trim().toLowerCase());
+  }
+
+  async remove() {
+    if (!confirm(`Remove the AI from ${this.ai()?.pi_name}?\n\nStops Ollama and deletes the downloaded models to free the disk space. You can set it up again any time.`)) return;
+    try { this.jobs.watch(await this.api.aiSetup({ remove: true })); setTimeout(() => this.poll(), 3000); }
+    catch (e) { this.toast.show(e); }
+  }
+
+  toggle() {
+    this.collapsed.update((v) => !v);
+    try { localStorage.setItem('assistant-collapsed', this.collapsed() ? '1' : '0'); } catch { /* private mode */ }
+  }
+
+  private stored(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
+}

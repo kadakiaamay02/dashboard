@@ -164,8 +164,42 @@
             <a class="btn small" routerLink="/term" [queryParams]="{ pi: piId(), file: l.path }">Watch live</a>
           </div>
         } @empty { <p class="note">No log files found.</p> }
+        @if (i.logs.length) {
+          <div class="card-actions">
+            <span class="sub">✦ Summarise visitors:</span>
+            <button class="btn small ai-btn" [disabled]="visitors.active" (click)="summariseVisitors(1)">Last 24 hours</button>
+            <button class="btn small ai-btn" [disabled]="visitors.active" (click)="summariseVisitors(7)">Last 7 days</button>
+          </div>
+        }
       </section>
     </div>
+
+    @if (visitorDays()) {
+      <section class="card visitors">
+        <h2>Visitors · {{ visitorDays() === 1 ? 'last 24 hours' : 'last 7 days' }}</h2>
+        @if (vstats(); as v) {
+          <div class="tiles">
+            <div><b>{{ v.visitors }}</b><span>people</span></div>
+            <div><b>{{ v.page_views }}</b><span>page views</span></div>
+            <div><b>{{ pct(v.bot_requests, v.requests) }}%</b><span>bots</span></div>
+            <div [class.red]="v.hack_attempts > 0"><b>{{ v.hack_attempts }}</b><span>hacking probes</span></div>
+          </div>
+          <div class="v-lists">
+            @if (v.top_pages.length) {
+              <div><div class="sub">Most viewed</div>@for (p of v.top_pages; track p[0]) { <div class="v-row"><span class="mono wrap">{{ p[0] }}</span><span class="meta">{{ p[1] }}</span></div> }</div>
+            }
+            @if (v.top_referrers.length) {
+              <div><div class="sub">Came from</div>@for (r of v.top_referrers; track r[0]) { <div class="v-row"><span class="wrap">{{ r[0] }}</span><span class="meta">{{ r[1] }}</span></div> }</div>
+            }
+            @if (v.missing_pages.length) {
+              <div><div class="sub">Missing pages (404)</div>@for (m of v.missing_pages; track m[0]) { <div class="v-row"><span class="mono wrap">{{ m[0] }}</span><span class="meta">{{ m[1] }}</span></div> }</div>
+            }
+          </div>
+          @if (v.shared_log) { <p class="note warn">This log is shared with your other sites, so these numbers include them.</p> }
+        }
+        <app-ai-answer [run]="visitors" title="In short" foot="Written by the small model on your Pi, from the numbers above." (closed)="closeVisitors()" />
+      </section>
+    }
 
     @if (i.history.length) {
       <h2 class="spaced-h2">Recent deploys</h2>

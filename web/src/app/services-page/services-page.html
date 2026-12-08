@@ -48,6 +48,9 @@
           }
         </div>
         <div class="svc-actions">
+          @if (aiReady() && (s.active === 'failed' || s.active === 'activating') && explaining() !== s.name) {
+            <button class="btn small ai-btn" (click)="explain(s)" title="Read its recent log and explain what went wrong">✦ Explain</button>
+          }
           <a class="btn small" routerLink="/term" [queryParams]="{ pi: piId, service: s.name }" title="Follow the log live">Logs</a>
           @if (s.active === 'active') {
             <button class="btn small" [disabled]="busy()" (click)="act(s, 'restart')">Restart</button>
@@ -57,6 +60,9 @@
           }
         </div>
       </div>
+      @if (explaining() === s.name) {
+        <div class="svc-ai"><app-ai-answer [run]="ai" [title]="'Why ' + s.name + ' is ' + stateLabel(s)" (closed)="closeExplain()" /></div>
+      }
     } @empty {
       @if (!loading()) { <div class="empty">{{ filter() ? 'No service matches “' + filter() + '”.' : view() === 'problems' ? 'Nothing has failed. 🎉' : 'No services.' }}</div> }
     }

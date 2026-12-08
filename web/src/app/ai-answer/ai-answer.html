@@ -1,0 +1,40 @@
+@let r = run();
+<div class="ai-box" [class.err]="r.state() === 'error'">
+  <div class="ai-head">
+    <span class="ai-mark">✦</span>
+    <b>{{ title() }}</b>
+    @if (r.state() === 'waiting') {
+      <span class="meta">{{ waited() < 4 ? 'asking…' : 'the Pi is reading it… ' + waited() + 's' }}</span>
+    } @else if (r.state() === 'writing') {
+      <span class="meta">writing…</span>
+    }
+    <span class="spacer"></span>
+    @if (r.active) {
+      <button class="btn small ghost" (click)="r.stop()">Stop</button>
+    } @else {
+      <button class="btn small ghost" (click)="close()" aria-label="Close">✕</button>
+    }
+  </div>
+  @if (r.state() === 'error') {
+    <p class="ai-text red">{{ r.error() }}</p>
+  } @else if (r.state() === 'waiting') {
+    <p class="ai-text faint">
+      @if (waited() >= 15) { The first answer after a few idle minutes takes longest: the model has to load into memory. }
+      @else { <span class="dots"><i></i><i></i><i></i></span> }
+    </p>
+  } @else {
+    <div class="ai-text">
+      @for (b of blocks(); track $index) {
+        <div [class.ai-li]="b.li">
+          @for (p of b.parts; track $index) {
+            @if (p.code) { <code (click)="copy(p.text)" title="Click to copy">{{ p.text }}</code> } @else { {{ p.text }} }
+          }
+        </div>
+      }
+      @if (r.state() === 'writing') { <span class="caret"></span> }
+    </div>
+    @if (r.state() === 'done') {
+      <div class="ai-foot">{{ copied() ? 'Copied ✓' : foot() }}</div>
+    }
+  }
+</div>

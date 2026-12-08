@@ -1,0 +1,57 @@
+@let st = ai();
+@if (loaded() && st) {
+  @if (!st.installed) {
+    <section class="assist off">
+      <span class="ai-mark">✦</span>
+      <div class="grow">
+        <b>Assistant</b>
+        <span class="sub">
+          {{ st.running ? 'The model ' + st.model + ' isn’t downloaded yet.' :
+             'Run a small AI model on ' + st.pi_name + ' to explain errors and write you a morning summary.' }}
+        </span>
+      </div>
+      <button class="btn small ai-btn" [disabled]="settingUp()" (click)="setup()">{{ settingUp() ? 'Setting up…' : 'Set up' }}</button>
+    </section>
+  } @else {
+    <section class="assist">
+      <div class="assist-head" (click)="toggle()">
+        <span class="ai-mark">✦</span>
+        <b>{{ digest() ? when() : 'Morning summary' }}</b>
+        @if (writing()) { <span class="meta"><span class="spin"></span> {{ writing() }}…</span> }
+        <span class="spacer"></span>
+        <span class="meta hide-sm" [title]="st.loaded ? 'In memory, using ' + gb(st.loaded.size) + ' GB' : 'Asleep: loads when needed'">
+          {{ st.model }} · {{ st.busy ? 'busy' : st.loaded ? 'awake' : 'asleep' }}
+        </span>
+        <span class="meta">{{ collapsed() ? '▸' : '▾' }}</span>
+      </div>
+      @if (!collapsed()) {
+        @if (digest(); as d) {
+          @if (d.text) {
+            <div class="ai-text">
+              @for (b of blocks(); track $index) {
+                <div [class.ai-li]="b.li">@for (p of b.parts; track $index) { @if (p.code) { <code>{{ p.text }}</code> } @else { {{ p.text }} } }</div>
+              }
+            </div>
+          } @else {
+            <p class="note warn">The AI couldn’t write it ({{ d.ai_error }}). Here are the facts it collected:</p>
+          }
+          @if (showFacts() || !d.text) {
+            <ul class="facts">@for (f of d.facts; track $index) { <li>{{ f }}</li> }</ul>
+          }
+        } @else if (!writing()) {
+          <p class="note">Your first summary is written at {{ hourLabel() ?? '7:00 AM' }}: Pis, websites, failed deploys and the alarm’s night.</p>
+        }
+        <div class="assist-foot">
+          @if (digest(); as d) {
+            @if (d.text) { <button class="link" (click)="showFacts.set(!showFacts())">{{ showFacts() ? 'Hide' : 'Show' }} the {{ d.facts.length }} facts it used</button> · }
+            <span class="faint">written {{ ago(d.created) }}</span> ·
+          }
+          <button class="link" [disabled]="!!writing()" (click)="write()">Write a new one</button>
+          <span class="spacer"></span>
+          <button class="link faint" (click)="changeModel()">Change model</button> ·
+          <button class="link faint" (click)="remove()">Remove</button>
+        </div>
+      }
+    </section>
+  }
+}

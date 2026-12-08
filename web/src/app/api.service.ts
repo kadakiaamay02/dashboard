@@ -3,7 +3,7 @@ import { inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { catchError, throwError } from 'rxjs';
-import { AddSiteRequest, FileBackup, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
+import { AddSiteRequest, AiStatus, Digest, FileBackup, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
 
 /** Every request carries the header the server requires for changes, and skips the service worker so
  *  Pi data is always live (never served from the offline cache). A 401 sends you to the login page. */
@@ -33,6 +33,8 @@ export class Api {
 
   /** The latest snapshot from the server, refreshed by the dashboard page. */
   readonly state = signal<State | null>(null);
+  /** The local AI on the web Pi: null until first checked. */
+  readonly ai = signal<AiStatus | null>(null);
 
   session() { return firstValueFrom(this.http.get<SessionInfo>('/api/session')); }
   login(username: string, password: string, code: string) {
@@ -72,6 +74,16 @@ export class Api {
   siteAction(domain: string, action: SiteAction, extra: { release?: string; confirm?: string } = {}) {
     return this.job(`/api/sites/${domain}/action`, { action, ...extra });
   }
+
+  // AI (a model running on the web Pi; see server/ai.py)
+  async loadAi() {
+    const s = await firstValueFrom(this.http.get<AiStatus>('/api/ai/status'));
+    this.ai.set(s);
+    return s;
+  }
+  aiSetup(body: { model?: string; remove?: boolean }) { return this.job('/api/ai/setup', body); }
+  digest() { return firstValueFrom(this.http.get<{ latest: Digest | null; writing: string | null; error: string | null }>('/api/ai/digest')); }
+  newDigest() { return firstValueFrom(this.http.post<{ writing: string }>('/api/ai/digest', {})); }
 
   // files
   files(piId: string, op: 'list', body: { path: string; sudo: boolean }): Promise<FileList>;

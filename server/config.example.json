@@ -13,6 +13,11 @@
     "url": "https://amaypy.duckdns.org/matrix-data",
     "pi": "server"
   },
+  "ai": {
+    "model": "qwen3.5:2b",
+    "digest_hour": 7,
+    "digest_email": ""
+  },
   "pis": [
     {
       "id": "server",

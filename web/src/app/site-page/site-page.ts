@@ -1,17 +1,19 @@
 import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { AiAnswer } from '../ai-answer/ai-answer';
+import { AiRun } from '../ai-answer/ai-run';
 import { Api, errorText } from '../api.service';
 import { Console } from '../console/console';
 import { ago } from '../format';
 import { Jobs } from '../jobs.service';
-import { SiteAction, SiteInfo } from '../models';
+import { SiteAction, SiteInfo, VisitorStats } from '../models';
 import { Toast } from '../toast.service';
 
 /** One website: what's live, where its files are, and the things you'd otherwise SSH in for. */
 @Component({
   selector: 'app-site-page',
-  imports: [FormsModule, RouterLink, Console],
+  imports: [FormsModule, RouterLink, Console, AiAnswer],
   templateUrl: './site-page.html',
 })
 export class SitePage implements OnInit {
@@ -115,6 +117,18 @@ export class SitePage implements OnInit {
     return `${when}${m[6] ? ' · ' + m[6] : ''}${m[7] ? ' (replaced)' : ''}`;
   }
   historyClass(line: string) { return /FAILED|failed|error/i.test(line) ? 'bad' : / ok$/.test(line) ? 'ok' : ''; }
+
+  // ------------------------------------------------------------------ visitors (numbers from the access log, words from the AI)
+  readonly visitors = new AiRun();
+  readonly visitorDays = signal<1 | 7 | null>(null);
+  readonly vstats = computed(() => this.visitors.extra() as VisitorStats | null);
+
+  summariseVisitors(days: 1 | 7) {
+    this.visitorDays.set(days);
+    this.visitors.start(`/api/sites/${this.domain}/visitors`, { days });
+  }
+  closeVisitors() { this.visitors.reset(); this.visitorDays.set(null); }
+  pct(n: number, of: number) { return of ? Math.round((n * 100) / of) : 0; }
 
   // ------------------------------------------------------------------ actions
   private async start(p: Promise<{ id: string }>) {

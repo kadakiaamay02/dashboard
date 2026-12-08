@@ -1,6 +1,8 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { AiAnswer } from '../ai-answer/ai-answer';
+import { AiRun } from '../ai-answer/ai-run';
 import { Api, errorText } from '../api.service';
 import { Console } from '../console/console';
 import { Jobs } from '../jobs.service';
@@ -22,7 +24,7 @@ type View = 'running' | 'problems' | 'all';
 
 @Component({
   selector: 'app-services-page',
-  imports: [FormsModule, RouterLink, Console],
+  imports: [FormsModule, RouterLink, Console, AiAnswer],
   templateUrl: './services-page.html',
 })
 export class ServicesPage implements OnInit {
@@ -62,6 +64,7 @@ export class ServicesPage implements OnInit {
   async ngOnInit() {
     this.piId = this.route.snapshot.paramMap.get('id') ?? '';
     if (!this.api.state()) await this.api.load().catch(() => {});
+    if (!this.api.ai()) this.api.loadAi().catch(() => {});
     await this.reload();
   }
 
@@ -105,6 +108,17 @@ export class ServicesPage implements OnInit {
       this.toast.show(e);
     }
   }
+
+  // ------------------------------------------------------------------ AI explanation of one service
+  readonly aiReady = computed(() => !!this.api.ai()?.installed);
+  readonly ai = new AiRun();
+  readonly explaining = signal<string | null>(null);
+
+  explain(s: ServiceInfo) {
+    this.explaining.set(s.name);
+    this.ai.start('/api/ai/explain', { kind: 'service', pi: this.piId, name: s.name });
+  }
+  closeExplain() { this.ai.reset(); this.explaining.set(null); }
 
   async toggleWatch(s: ServiceInfo) {
     const pi = this.pi();
