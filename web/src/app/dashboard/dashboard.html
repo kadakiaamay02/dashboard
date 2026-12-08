@@ -12,16 +12,15 @@
 
 <main class="page" [class.console-open]="jobs.open()">
   @if (state(); as st) {
-    <h2>Raspberry Pis <span class="count">{{ st.config.pis.length }}</span></h2>
+    <h2>
+      Raspberry Pis <span class="count">{{ st.config.pis.length }}</span>
+      <span class="spacer"></span>
+      <button class="h2-action" (click)="openAddPi()" title="Add a Raspberry Pi">+ Add Pi</button>
+    </h2>
     <div class="grid">
       @for (pi of st.config.pis; track pi.id) {
         <app-pi-card [pi]="pi" [status]="st.status.pis[pi.id]" [busy]="busyTargets().has(pi.name)" (edit)="openEdit($event)" />
       }
-      <button class="add-card" (click)="openAddPi()">
-        <span class="plus">+</span>
-        <b>Add a Raspberry Pi</b>
-        <span class="faint">Watch it, deploy to it and restart its services from here</span>
-      </button>
     </div>
 
     <h2>Websites &amp; API <span class="count">{{ st.config.sites.length }}</span></h2>

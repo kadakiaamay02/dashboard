@@ -164,13 +164,12 @@ html, body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transpare
   .update-bar { white-space: normal; width: calc(100% - 24px); }
 }
 
-/* add-a-Pi card + connect box in the Pi dialog */
-.add-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 180px;
-  background: none; border: 1.5px dashed #343b4d; border-radius: 12px; color: var(--dim); text-align: center; padding: 20px; }
-.add-card:hover { border-color: #2a8a5d; color: var(--text); background: rgba(37,208,124,.04); }
-.add-card .plus { font-size: 28px; line-height: 1; color: var(--green); }
-.add-card b { color: var(--text); font-weight: 600; }
-.add-card .faint { font-size: 12.5px; max-width: 260px; }
+/* small "+ Add Pi" link on the Raspberry Pis heading */
+.h2-action { background: none; border: 1px solid transparent; border-radius: 7px; padding: 3px 9px; color: var(--dim);
+  font: 600 12px var(--sans); letter-spacing: .3px; text-transform: none; }
+.h2-action:hover { color: var(--green); border-color: #2a8a5d; background: rgba(37,208,124,.06); }
+
+/* connect box in the Pi dialog */
 .connect { margin-top: 14px; padding: 12px 14px; background: #10131a; border: 1px solid var(--line); border-radius: 10px; }
 .connect-h { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
 .key-cmd { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 10px; }
