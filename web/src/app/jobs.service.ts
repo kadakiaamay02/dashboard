@@ -30,7 +30,7 @@ export class Jobs {
     this.current.set({ title: 'Starting…', target: '', rc: null, started: Date.now() / 1000, finished: null, running: true, ...job });
     this.lines.set([]);
     this.open.set(true);
-    const es = new EventSource(`/api/jobs/${job.id}/stream`, { withCredentials: true });
+    const es = new EventSource(`/api/jobs/${job.id}/stream?ngsw-bypass=true`, { withCredentials: true });
     this.es = es;
     es.onmessage = (e) => this.zone.run(() => {
       const text = JSON.parse(e.data) as string;

@@ -1,6 +1,6 @@
 <header>
   <div class="logo"><i></i>Pi Dashboard</div>
-  <span class="meta">{{ checked() }}</span>
+  @if (offline()) { <span class="pill bad">offline</span> } @else { <span class="meta">{{ checked() }}</span> }
   <span class="spacer"></span>
   @if (state()?.status?.public_ips?.length) {
     <span class="meta hide-sm">public IP {{ state()?.status?.public_ips?.join(', ') }}</span>
@@ -21,6 +21,8 @@
 
     <h2>Websites &amp; API <span class="count">{{ st.config.sites.length }}</span></h2>
     <app-sites-table />
+  } @else if (offline()) {
+    <div class="empty">You're offline, or the web Pi can't be reached.<br>This page reconnects by itself.</div>
   } @else {
     <div class="empty">Loading…</div>
   }

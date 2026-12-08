@@ -1,4 +1,5 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { AddSite } from '../add-site/add-site';
 import { Api } from '../api.service';
@@ -27,6 +28,7 @@ export class Dashboard implements OnInit, OnDestroy {
   private editPi = viewChild.required(EditPi);
 
   readonly refreshing = signal(false);
+  readonly offline = signal(false);
   readonly now = signal(Date.now());
   readonly state = this.api.state;
   readonly checked = computed(() => {
@@ -36,14 +38,27 @@ export class Dashboard implements OnInit, OnDestroy {
   });
   readonly busyTargets = computed(() => new Set((this.state()?.jobs ?? []).filter((j) => j.running).map((j) => j.target)));
 
+  /** Coming back to the app (phone unlocked, tab switched): refresh right away instead of showing stale numbers. */
+  private onVisible = () => { if (document.visibilityState === 'visible') { this.now.set(Date.now()); this.load(); } };
+
   ngOnInit() {
     this.load();
     this.timer = setInterval(() => { this.now.set(Date.now()); this.load(); }, 10_000);
+    document.addEventListener('visibilitychange', this.onVisible);
   }
-  ngOnDestroy() { clearInterval(this.timer); }
+  ngOnDestroy() {
+    clearInterval(this.timer);
+    document.removeEventListener('visibilitychange', this.onVisible);
+  }
 
   async load() {
-    try { await this.api.load(); } catch { /* 401 is handled by the interceptor */ }
+    try {
+      await this.api.load();
+      this.offline.set(false);
+    } catch (e) {
+      // status 0 = no connection (phone offline, or the Pi/API is down); 401 is handled by the interceptor
+      this.offline.set(e instanceof HttpErrorResponse && e.status === 0);
+    }
   }
 
   async refresh() {

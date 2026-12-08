@@ -5,10 +5,11 @@ import { firstValueFrom } from 'rxjs';
 import { catchError, throwError } from 'rxjs';
 import { AddSiteRequest, JobSummary, Pi, SessionInfo, State } from './models';
 
-/** Every request carries the header the server requires for changes; a 401 sends you to the login page. */
+/** Every request carries the header the server requires for changes, and skips the service worker so
+ *  Pi data is always live (never served from the offline cache). A 401 sends you to the login page. */
 export const apiInterceptor: HttpInterceptorFn = (req, next) => {
   const router = inject(Router);
-  return next(req.clone({ setHeaders: { 'X-Dashboard': '1' }, withCredentials: true })).pipe(
+  return next(req.clone({ setHeaders: { 'X-Dashboard': '1', 'ngsw-bypass': 'true' }, withCredentials: true })).pipe(
     catchError((err: HttpErrorResponse) => {
       if (err.status === 401 && !req.url.endsWith('/api/login')) {
         router.navigate(['/login']);
