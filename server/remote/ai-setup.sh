@@ -46,8 +46,15 @@ fi
 
 # ------------------------------------------------------------------ room?
 step "Checking this Pi has room"
-ARCH="$(uname -m)"
-[ "$ARCH" = "aarch64" ] || [ "$ARCH" = "x86_64" ] || die "Ollama needs a 64-bit OS (this one is $ARCH)."
+# The kernel can be 64-bit while the programs are 32-bit (32-bit Raspberry Pi OS on a Pi 4/5 reports
+# aarch64 from uname), so ask the package manager what the programs themselves are.
+USERLAND="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+case "$USERLAND" in
+  arm64|amd64|aarch64|x86_64) ;;
+  armhf|armel|i386)
+    die "This Pi runs 32-bit Raspberry Pi OS ($USERLAND, kernel $(uname -m)). Ollama only comes as a 64-bit program, so it can't run on this Pi as it is." ;;
+  *) die "Ollama needs a 64-bit OS (this one is $USERLAND)." ;;
+esac
 MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
 echo "  RAM ${MEM_MB} MB, ${FREE_GB} GB free on disk"
@@ -70,6 +77,10 @@ else
   rm -f "$tmp"
   command -v ollama >/dev/null || die "Ollama didn't install (see above)."
   ok "Installed"
+fi
+# The file being there isn't enough: make sure this Pi can actually run it.
+if ! ollama --version >/dev/null 2>&1; then
+  die "Ollama is installed but won't run on this Pi: $(ollama --version 2>&1 | head -1)"
 fi
 
 # ------------------------------------------------------------------ limits
@@ -94,7 +105,11 @@ sudo -n systemctl restart ollama
 ok "Local only (127.0.0.1), at most 3 cores, memory capped at $MEM_MAX, unloads after 5 idle minutes"
 
 for _ in $(seq 1 30); do curl -fs "$API/api/version" >/dev/null 2>&1 && break; sleep 1; done
-curl -fs "$API/api/version" >/dev/null 2>&1 || die "Ollama didn't start. Check: journalctl -u ollama -n 30"
+if ! curl -fs "$API/api/version" >/dev/null 2>&1; then
+  warn "Ollama didn't start. Its log says:"
+  sudo -n journalctl -u ollama -n 8 --no-pager -o cat 2>/dev/null | sed 's/^/    /' || true
+  die "Ollama didn't start (see above)."
+fi
 
 # ------------------------------------------------------------------ model
 step "Downloading $MODEL (only the first time; a few GB)"

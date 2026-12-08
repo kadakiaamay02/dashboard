@@ -168,6 +168,14 @@ CAPTION_QUIET_HOURS=22-6
 
 To see what it's been writing and why a plane has no caption, open `/caption-status` on your API.
 
+## Moving the web Pi to a new OS
+
+The assistant needs 64-bit Raspberry Pi OS. To move the web Pi from 32-bit, use the two scripts in `deploy/migrate/`:
+- `backup.sh` runs on the old system. It changes nothing, and packs everything that can't be reinstalled into one file.
+- `restore.sh` runs on the freshly flashed 64-bit system. It reinstalls the programs, puts everything back, rebuilds the Python environments and Node, and checks every site answers like before.
+
+Your old card stays untouched as a fallback. The full steps are at the top of each script.
+
 ## Updating the dashboard
 
 Push to GitHub, then press **Deploy** on the dashboard's own row. You can also run `bash ~/dashboard/deploy.sh` on the Pi. A deploy:
