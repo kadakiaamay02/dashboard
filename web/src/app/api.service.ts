@@ -3,7 +3,7 @@ import { inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { catchError, throwError } from 'rxjs';
-import { AddSiteRequest, AiStatus, Digest, FileBackup, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
+import { AddSiteRequest, AiStatus, Digest, FileBackup, LogResult, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
 
 /** Every request carries the header the server requires for changes, and skips the service worker so
  *  Pi data is always live (never served from the offline cache). A 401 sends you to the login page. */
@@ -70,6 +70,9 @@ export class Api {
   deploySite(domain: string) { return this.job(`/api/sites/${domain}/deploy`, {}); }
   getHttps(domain: string) { return this.job(`/api/sites/${domain}/https`, {}); }
   removeSite(domain: string) { return firstValueFrom(this.http.delete(`/api/sites/${domain}`)); }
+  logQuery(domain: string, body: { kind: string; from: number; to: number; q: string; offset?: number; limit?: number; buckets?: number }) {
+    return firstValueFrom(this.http.post<LogResult>(`/api/sites/${domain}/logs/query`, body));
+  }
   siteInfo(domain: string, fetch = false) { return firstValueFrom(this.http.post<SiteInfo>(`/api/sites/${domain}/info`, { fetch })); }
   siteAction(domain: string, action: SiteAction, extra: { release?: string; confirm?: string } = {}) {
     return this.job(`/api/sites/${domain}/action`, { action, ...extra });

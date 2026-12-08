@@ -161,6 +161,7 @@
               <b>{{ l.kind === 'error' ? 'Errors' : 'Visits' }}</b>
               <div class="host wrap">{{ l.path }} · {{ size(l.size) }}{{ l.shared ? ' · shared with other sites' : '' }}</div>
             </div>
+            <a class="btn small" [routerLink]="['/site', domain, 'logs']" [queryParams]="{ kind: l.kind === 'error' ? 'error' : null }">Explore</a>
             <a class="btn small" routerLink="/term" [queryParams]="{ pi: piId(), file: l.path }">Watch live</a>
           </div>
         } @empty { <p class="note">No log files found.</p> }

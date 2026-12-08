@@ -186,3 +186,16 @@ export interface VisitorStats {
   status: Record<string, number>; missing_pages: [string, number][]; top_probes: [string, number][];
   busiest_hour: number | null; shared_log?: boolean;
 }
+
+/** One search of a site's log (server/remote/logquery.py). */
+export interface LogResult {
+  kind: 'access' | 'error'; from: number; to: number; q: string;
+  stats: { events: number; scanned: number; unique_ips: number; bytes: number; bots: number; server_errors: number;
+           first: number | null; last: number | null; ms: number };
+  timeline: { start: number; width: number; series: Record<string, number[]> };
+  fields: Record<string, { distinct: number; top: [string | number | boolean, number][] }>;
+  events: { ts: number; raw: string; f: Record<string, any> }[];
+  offset: number; more: boolean;
+  files: { path: string; size: number }[];
+  notes: string[];
+}

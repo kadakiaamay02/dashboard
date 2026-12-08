@@ -1,0 +1,190 @@
+<header class="sub-header">
+  <a class="btn small ghost" [routerLink]="['/site', domain]" title="Back to the site">←</a>
+  <div class="grow">
+    <div class="title">{{ domain }} <span class="faint">· logs</span></div>
+    <div class="host">{{ rangeLabel() }}@if (result(); as r) { · searched {{ num(r.stats.scanned) }} lines in {{ (r.stats.ms / 1000).toFixed(1) }}s }</div>
+  </div>
+  <div class="seg" role="tablist">
+    <button role="tab" [class.on]="kind() === 'access'" (click)="setKind('access')">Visits</button>
+    <button role="tab" [class.on]="kind() === 'error'" (click)="setKind('error')">Errors</button>
+  </div>
+</header>
+
+<main class="page logs-page">
+  <!-- search row -->
+  <form class="log-search" (submit)="$event.preventDefault(); search()">
+    <div class="search-box">
+      <span class="faint">⌕</span>
+      <input name="q" [(ngModel)]="q" list="recent-searches" autocomplete="off" spellcheck="false"
+             [placeholder]="kind() === 'access' ? 'status=404  -bot  path=/blog*  “text”' : 'severity=error  -module=ssl  “text”'" />
+      <datalist id="recent-searches">@for (r of recent(); track r) { <option [value]="r"></option> }</datalist>
+      @if (q) { <button type="button" class="link faint" (click)="clear()" aria-label="Clear search">✕</button> }
+      <button type="button" class="link" (click)="help.set(!help())" [attr.aria-expanded]="help()">?</button>
+    </div>
+    <select [ngModel]="rangeId()" (ngModelChange)="setRange($event)" name="range" aria-label="Time range">
+      @for (r of ranges; track r.id) { <option [value]="r.id">{{ r.label }}</option> }
+    </select>
+    <select [ngModel]="refresh()" (ngModelChange)="setRefresh(+$event)" name="refresh" aria-label="Auto refresh" class="hide-sm">
+      <option [ngValue]="0">No refresh</option><option [ngValue]="15">Every 15s</option><option [ngValue]="60">Every minute</option>
+    </select>
+    <button class="btn primary" type="submit" [disabled]="loading()">{{ loading() ? 'Searching…' : 'Search' }}</button>
+  </form>
+  @if (loading()) { <div class="progress"><i></i></div> }
+
+  @if (help()) {
+    <div class="log-help">
+      <div class="sub">Every term must match. Click an example to try it.</div>
+      <div class="examples">
+        @for (e of examples(); track e[0]) {
+          <button class="ex" (click)="useExample(e[0])"><code>{{ e[0] }}</code><span>{{ e[1] }}</span></button>
+        }
+      </div>
+      <div class="sub">
+        <code>field=value</code> · <code>*</code> wildcard · <code>a,b</code> either · <code>&gt;=</code> <code>&lt;</code> for numbers ·
+        <code>-</code> or <code>!=</code> to leave out · <code>"a phrase"</code>.
+        Fields: {{ kind() === 'access' ? 'status, path, query, method, ip, ref, ref_host, ua, browser, os, type, bytes, bot, probe' : 'level, severity, module, client, message, path, host' }}.
+      </div>
+    </div>
+  }
+
+  @if (error()) { <div class="note bad">{{ error() }}</div> }
+  @for (n of result()?.notes ?? []; track n) { <div class="note warn">{{ n }}</div> }
+
+  <!-- numbers -->
+  @if (result(); as r) {
+    <div class="tiles log-tiles" [class.dim]="loading()">
+      <div><b>{{ num(r.stats.events) }}</b><span>{{ kind() === 'access' ? 'requests' : 'log lines' }}</span></div>
+      <div><b>{{ num(r.stats.unique_ips) }}</b><span>IP addresses</span></div>
+      @if (kind() === 'access') {
+        <div><b>{{ bytes(r.stats.bytes) }}</b><span>sent</span></div>
+        <div [class.red]="r.stats.server_errors > 0"><b>{{ num(r.stats.server_errors) }}</b><span>server errors</span></div>
+        <div class="hide-sm"><b>{{ pct(r.stats.bots, r.stats.events) }}</b><span>bots</span></div>
+      } @else {
+        <div [class.red]="count('error') > 0"><b>{{ num(count('error')) }}</b><span>errors</span></div>
+        <div><b>{{ num(count('warn')) }}</b><span>warnings</span></div>
+      }
+    </div>
+  }
+
+  <!-- timeline -->
+  <section class="card timeline" [class.dim]="loading()">
+    <div class="tl-head">
+      <div class="legend">
+        @for (s of legend(); track s.key) {
+          <button class="lg" (click)="s.query && addRaw(s.query)" [title]="s.query ? 'Show only ' + s.label : ''">
+            <i [style.background]="s.color"></i>{{ s.label }} <span class="meta">{{ num(s.n) }}</span>
+          </button>
+        }
+      </div>
+      @if (zoom()) { <button class="btn small" (click)="resetZoom()">Zoom out</button> }
+    </div>
+    <div class="plot" #plot (mouseleave)="hover.set(null)">
+      @if (result()) {
+        <svg [attr.width]="width()" [attr.height]="H + PAD_B" role="img" [attr.aria-label]="'Requests over time'">
+          @for (t of yTicks(); track t.v) {
+            <line [attr.x1]="PAD_L" [attr.x2]="width()" [attr.y1]="t.y" [attr.y2]="t.y" class="grid" [class.base]="t.v === 0" />
+            <text [attr.x]="PAD_L - 6" [attr.y]="t.y + 4" text-anchor="end" class="axis">{{ num(t.v) }}</text>
+          }
+          @for (b of bars(); track b.i) {
+            <g>
+              @for (s of b.segs; track s.key) {
+                @if (s.top) { <path [attr.d]="segPath(s, b.w, b.x)" [attr.fill]="s.color" /> }
+                @else { <rect [attr.x]="b.x" [attr.y]="s.y" [attr.width]="b.w" [attr.height]="s.h" [attr.fill]="s.color" /> }
+              }
+              <rect class="hit" [attr.x]="b.x - 1" y="0" [attr.width]="b.w + 2" [attr.height]="H"
+                    [class.on]="hover() === b.i" (mouseenter)="hover.set(b.i)" (click)="zoomTo(b.i)" />
+            </g>
+          }
+          @for (t of xTicks(); track $index) {
+            <text [attr.x]="t.x" [attr.y]="H + 16" [attr.text-anchor]="t.anchor" class="axis">{{ t.label }}</text>
+          }
+        </svg>
+        @if (tip(); as t) {
+          <div class="tl-tip" [style.left.px]="t.left">
+            <div class="faint">{{ t.when }}</div>
+            @for (row of t.rows; track row.key) {
+              <div class="tip-row"><i [style.background]="row.color"></i>{{ row.label }}<b>{{ num(row.n) }}</b></div>
+            }
+            <div class="tip-row total">Total<b>{{ num(t.total) }}</b></div>
+            @if (t.total) { <div class="faint">Click to zoom in</div> }
+          </div>
+        }
+      } @else if (!error()) {
+        <div class="empty">Searching the log on the Pi…</div>
+      }
+    </div>
+  </section>
+
+  @if (result(); as r) {
+    <div class="log-body">
+      <!-- top values -->
+      <aside class="fields">
+        @for (f of fieldList(); track f.key) {
+          <details class="field" [open]="!narrow() && $index < 4">
+            <summary>{{ f.label }} <span class="meta">{{ num(f.distinct) }}</span></summary>
+            @for (v of f.top; track v.v) {
+              <div class="fv">
+                <button class="fv-main" [disabled]="!f.queryable" (click)="add(f.key, v.v)" [title]="f.queryable ? 'Show only this' : ''">
+                  <span class="fv-bar" [style.width.%]="v.pct"></span>
+                  <span class="fv-text">{{ v.v }}</span><span class="meta">{{ num(v.n) }}</span>
+                </button>
+                @if (f.queryable) { <button class="fv-x" (click)="add(f.key, v.v, true)" title="Leave this out">−</button> }
+              </div>
+            }
+          </details>
+        }
+        @if (livePath() && piId()) {
+          <a class="btn small" routerLink="/term" [queryParams]="{ pi: piId(), file: livePath() }">Watch live</a>
+        }
+      </aside>
+
+      <!-- the lines -->
+      <section class="events" [class.dim]="loading()">
+        @if (!events().length) {
+          <div class="empty">Nothing matches{{ ran() ? ' “' + ran() + '”' : '' }} in this time range.</div>
+        }
+        @for (e of events(); track $index) {
+          <div class="ev" [class.open]="open() === $index">
+            <button class="ev-row" (click)="open.set(open() === $index ? null : $index)">
+              <span class="ev-time">{{ when(e.ts) }}</span>
+              @if (kind() === 'access') {
+                <span class="pill st {{ statusClass(e.f['status']) }}">{{ e.f['status'] }}</span>
+                <span class="ev-main"><span class="faint">{{ e.f['method'] }}</span> {{ e.f['path'] }}@if (e.f['query']) {<span class="faint">?{{ e.f['query'] }}</span>}</span>
+                <span class="ev-side">{{ e.f['bot'] ? (e.f['probe'] ? 'probe' : 'bot') : e.f['browser'] + ' · ' + e.f['os'] }}</span>
+                <span class="ev-ip hide-sm">{{ e.f['ip'] }}</span>
+              } @else {
+                <span class="pill st {{ e.f['severity'] === 'error' ? 's5' : e.f['severity'] === 'warn' ? 's4' : 's2' }}">{{ e.f['level'] }}</span>
+                <span class="ev-main">{{ e.f['message'] }}</span>
+                <span class="ev-ip hide-sm">{{ e.f['client'] }}</span>
+              }
+            </button>
+            @if (open() === $index) {
+              <div class="ev-detail">
+                <pre class="raw">{{ e.raw }}</pre>
+                <div class="kvs">
+                  @for (kv of fieldEntries(e.f); track kv.k) {
+                    <div class="kv-row" [class.wide]="kv.wide">
+                      <span class="k">{{ label(kv.k) }}</span>
+                      <span class="v">{{ kv.v }}</span>
+                      @if (kv.filter) {
+                        <span class="kv-btns">
+                          <button (click)="add(kv.k, kv.raw)" title="Show only this">+</button>
+                          <button (click)="add(kv.k, kv.raw, true)" title="Leave this out">−</button>
+                        </span>
+                      }
+                    </div>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        }
+        @if (r.more) {
+          <button class="btn more" [disabled]="loadingMore() || loading()" (click)="more()">{{ loadingMore() ? 'Loading…' : 'Show 100 more' }}</button>
+        } @else if (events().length) {
+          <div class="faint end">That’s all {{ num(r.stats.events) }}.</div>
+        }
+      </section>
+    </div>
+  }
+</main>

@@ -120,6 +120,18 @@ And buttons for:
 | **Add www + redirect** | Adds `www.<domain>` to the web server and the certificate, and redirects it to the bare domain. Add a DNS record for `www` first. |
 | **Delete from the Pi** | Type the domain to confirm. Removes the web server config and certificate, moves the published files to `~/.pi-dashboard-backups/deleted-sites/`, and leaves the source code. |
 
+### Searching a site's logs
+
+**Explore** next to a site's logs opens a search page for its visits or its errors, a bit like Splunk:
+
+- **Search** with plain words or fields: `status=404`, `status=5xx`, `path=/blog*`, `ref_host=linkedin.com`, `-bot`, `probe` (hacking attempts), `status>=400 -probe`, `"resume.pdf"`. Every term must match. `-` or `!=` leaves things out, `*` is a wildcard, and `a,b` means either. The **?** button lists the fields and some examples.
+- **Time range** from the last 15 minutes up to 30 days. Older days come from the rotated log files, including the gzipped ones.
+- **Timeline** of requests split by status (or errors by severity). Hover a bar for the numbers, click it to zoom into that stretch of time, and click a legend entry to show only that status.
+- **Top values** for each field: pages, IP addresses, where visitors came from, browsers, systems. Click a value to search for it, or **−** to leave it out.
+- **Lines**, newest first. Click one to see every field, with + and − buttons to add each one to the search.
+
+The search runs on the Pi (`server/remote/logquery.py`), so only the results travel. When several sites share one log, lines from your other sites are left out when the log names the site; otherwise the page says so. The URL keeps the search, so you can bookmark one.
+
 ## The assistant (a local AI)
 
 A small open-source model runs on the web Pi through [Ollama](https://ollama.com). It only writes about text the dashboard hands it, such as a log or a list of facts. It never runs commands or makes decisions, and nothing is sent to an outside service.
@@ -228,11 +240,11 @@ cd ..\web; npm install; npm start         # app on http://localhost:4200, /api i
 
 | Path | What it is |
 | --- | --- |
-| `web/` | The Angular app: `dashboard`, `assistant`, `ai-answer`, `pi-card`, `sites-table`, `site-page`, `terminal`, `services-page`, `files-page`, `console`, `add-site`, `edit-pi`, `login` |
+| `web/` | The Angular app: `dashboard`, `assistant`, `ai-answer`, `site-logs`, `pi-card`, `sites-table`, `site-page`, `terminal`, `services-page`, `files-page`, `console`, `add-site`, `edit-pi`, `login` |
 | `server/app.py` | The API: status polling every 30 s, actions, live output streaming |
 | `server/streams.py` | Browser terminals and live logs (an SSH session per tab, streamed to the page) |
 | `server/ai.py` | Talks to the local model: one answer at a time, log trimming, the prompts |
 | `server/auth.py`, `server/manage.py` | Password and authenticator login |
-| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh`, `ai-setup.sh`, `digest.py`, `visitors.py` |
+| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh`, `ai-setup.sh`, `digest.py`, `visitors.py`, `logquery.py` |
 | `deploy/install.sh` | One-time install on the web Pi |
 | `deploy.sh` | Updates the dashboard itself |

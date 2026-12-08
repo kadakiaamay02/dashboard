@@ -1565,6 +1565,69 @@ def new_digest():
     return jsonify({"writing": _digest_state["step"] or "Starting"}), 202
 
 
+# ------------------------------------------------------------------ log explorer
+
+_site_logs = {}                          # domain -> (when, logs): where each site's logs are
+_log_queries = threading.BoundedSemaphore(2)
+
+
+def site_logs(cfg, pi, domain, fresh=False):
+    hit = _site_logs.get(domain)
+    if hit and not fresh and time.time() - hit[0] < 300:
+        return hit[1]
+    info = run_py(cfg, pi, "site.py", [domain], sudo=True, timeout=45)
+    logs = list(info.get("logs", []))
+    # Apache sends sites without their own CustomLog to other_vhosts_access.log, with the site name on each line
+    if info.get("webserver") == "apache2" and any(l.get("shared") and l["kind"] == "access" for l in logs):
+        logs.append({"kind": "access", "path": "/var/log/apache2/other_vhosts_access.log", "shared": True})
+    _site_logs[domain] = (time.time(), logs)
+    return logs
+
+
+@app.post("/api/sites/<domain>/logs/query")
+def site_log_query(domain):
+    """Search a site's access or error log on its Pi (remote/logquery.py): timeline, top fields, newest lines."""
+    cfg = load_config()
+    site = find_site(cfg, domain)
+    pi = find_pi(cfg, site["pi"])
+    b = request.get_json(force=True) or {}
+    kind = "error" if b.get("kind") == "error" else "access"
+    now = time.time()
+    try:
+        t1 = float(b.get("to") or now)
+        t0 = float(b.get("from") or now - 86400)
+        limit = int(b.get("limit") or 100)
+        offset = int(b.get("offset") or 0)
+        buckets = int(b.get("buckets") or 60)
+    except (TypeError, ValueError):
+        abort(400, "Bad time range")
+    if not 0 < t0 < t1 or t1 - t0 > 92 * 86400:
+        abort(400, "Pick a time range of up to 90 days")
+    q = str(b.get("q") or "")[:500]
+    if not _log_queries.acquire(timeout=8):
+        abort(429, "Two searches are already running on the Pi. Try again in a moment.")
+    try:
+        try:
+            logs = site_logs(cfg, pi, domain, fresh=bool(b.get("rescan")))
+        except RemoteError as e:
+            abort(502, str(e))
+        mine = [l for l in logs if l["kind"] == kind]
+        if not mine:
+            abort(404, f"No {'error' if kind == 'error' else 'access'} log found for {domain}.")
+        args = {"domain": domain, "kind": kind, "from": t0, "to": t1, "q": q,
+                "limit": max(1, min(limit, 500)), "offset": max(0, offset), "buckets": max(10, min(buckets, 240)),
+                "logs": [l["path"] for l in mine], "shared": [l["path"] for l in mine if l.get("shared")]}
+        try:
+            r = run_py(cfg, pi, "logquery.py", [json.dumps(args)], sudo=True, timeout=150)
+        except RemoteError as e:
+            abort(504 if "too long" in str(e) else 502, str(e))
+    finally:
+        _log_queries.release()
+    if r.get("error"):
+        abort(400, r["error"])
+    return jsonify(r)
+
+
 # ------------------------------------------------------------------ website visitors
 
 def plural(n, word):

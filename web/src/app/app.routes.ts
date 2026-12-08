@@ -29,6 +29,10 @@ export const routes: Routes = [
     loadComponent: () => import('./files-page/files-page').then((m) => m.FilesPage),
   },
   {
+    path: 'site/:domain/logs', canActivate: [signedIn], title: 'Logs · Laezy Dashboard',
+    loadComponent: () => import('./site-logs/site-logs').then((m) => m.SiteLogs),
+  },
+  {
     path: 'site/:domain', canActivate: [signedIn], title: 'Website · Laezy Dashboard',
     loadComponent: () => import('./site-page/site-page').then((m) => m.SitePage),
   },
