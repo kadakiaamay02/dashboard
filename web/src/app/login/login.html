@@ -1,20 +1,227 @@
-<main class="login">
-  <form class="card login-card" (ngSubmit)="submit()">
-    <div class="logo"><i></i>Laezy Dashboard</div>
-    @if (notConfigured()) {
-      <p class="note warn">No login has been set up yet. On the web Pi run:<br>
-        <code>cd ~/dashboard/server &amp;&amp; .venv/bin/python manage.py setup</code></p>
+<div class="landing">
+  <header class="l-top">
+    <span class="l-brand"><i class="l-led"></i>Laezy Dashboard</span>
+    @if (signedIn()) {
+      <a class="l-btn" routerLink="/">Open the dashboard</a>
+    } @else {
+      <button class="l-btn" type="button" (click)="openSignin()">Sign in</button>
     }
-    <label for="u">Username</label>
-    <input id="u" name="username" [(ngModel)]="username" autocomplete="username" required autofocus>
-    <label for="p">Password</label>
-    <input id="p" name="password" type="password" [(ngModel)]="password" autocomplete="current-password" required>
-    <label for="c">Code from your authenticator app</label>
-    <input id="c" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code"
-           maxlength="7" placeholder="123 456" class="code" required>
-    @if (error()) { <p class="note bad">{{ error() }}</p> }
-    <button class="btn primary wide" type="submit" [disabled]="busy()">
-      @if (busy()) { <span class="spin"></span> } Sign in
-    </button>
-  </form>
-</main>
+  </header>
+
+  <main>
+    <section class="l-hero">
+      <div class="l-hero-text">
+        <h1>One place to run my Raspberry&nbsp;Pis and the websites they host.</h1>
+        <p class="l-lede">
+          Laezy Dashboard is the control room I built for my home servers. It shows how each Pi is doing,
+          publishes my websites with one press, and lets me fix things from my phone without opening a terminal.
+        </p>
+        <p class="l-aside">This page is a tour, and every example on it is made up. The real dashboard is behind a sign-in.</p>
+      </div>
+
+      <!-- the board: how the pieces connect -->
+      <figure class="l-board">
+        <svg viewBox="0 0 640 440" role="img"
+             aria-labelledby="board-title">
+          <title id="board-title">Your browser reaches the dashboard over HTTPS. The dashboard reaches each Raspberry Pi over SSH, publishes the websites, and asks a small AI model that runs locally.</title>
+          <rect class="b-pcb" x="8" y="8" width="624" height="424" rx="18" />
+          @for (h of [[34, 34], [606, 34], [34, 406], [606, 406]]; track $index) {
+            <circle class="b-hole" [attr.cx]="h[0]" [attr.cy]="h[1]" r="8" />
+          }
+
+          <!-- traces (drawn in once on load) -->
+          <path class="b-trace" pathLength="1" style="--d: 0s" d="M146 220 H196 L202 214 H242" />
+          <path class="b-trace" pathLength="1" style="--d: .35s" d="M318 152 V102" />
+          <path class="b-trace" pathLength="1" style="--d: .55s" d="M408 178 H436 L470 144 V84 H490" />
+          <path class="b-trace" pathLength="1" style="--d: .7s" d="M408 214 H450 L456 220 H490" />
+          <path class="b-trace" pathLength="1" style="--d: .85s" d="M408 250 H436 L470 284 V356 L478 364 H490" />
+          <path class="b-trace" pathLength="1" style="--d: 1s" d="M290 288 V306 L278 318 H214 L202 330 V352" />
+          <path class="b-trace" pathLength="1" style="--d: 1.1s" d="M318 288 V352" />
+          <path class="b-trace" pathLength="1" style="--d: 1.2s" d="M346 288 V306 L358 318 H420 L432 330 V352" />
+          <text class="b-silk" x="171" y="208">HTTPS</text>
+          <text class="b-silk" x="418" y="203">SSH</text>
+
+          <!-- your browser -->
+          <rect class="b-part" x="36" y="184" width="110" height="72" rx="7" />
+          <rect class="b-screen" x="46" y="194" width="90" height="44" rx="3" />
+          <path class="b-silk-line" d="M54 206 H108 M54 216 H124 M54 226 H96" />
+          <text class="b-label" x="91" y="280" text-anchor="middle">Your browser</text>
+          <text class="b-silk" x="36" y="176">J1</text>
+
+          <!-- the dashboard chip -->
+          @for (y of [178, 196, 214, 232, 250, 268]; track y) {
+            <rect class="b-pin" x="242" [attr.y]="y - 3" width="8" height="6" />
+            <rect class="b-pin" x="400" [attr.y]="y - 3" width="8" height="6" />
+          }
+          @for (x of [262, 290, 318, 346, 374]; track x) {
+            <rect class="b-pin" [attr.x]="x - 3" y="152" width="6" height="8" />
+            <rect class="b-pin" [attr.x]="x - 3" y="280" width="6" height="8" />
+          }
+          <rect class="b-chip" x="250" y="160" width="150" height="120" rx="6" />
+          <circle class="b-pin1" cx="262" cy="172" r="3" />
+          <text class="b-chip-name" x="325" y="222" text-anchor="middle">Dashboard</text>
+          <text class="b-chip-sub" x="325" y="244" text-anchor="middle">on the web Pi</text>
+          <text class="b-silk" x="250" y="300" text-anchor="end">U1</text>
+
+          <!-- the local AI -->
+          <rect class="b-chip" x="268" y="46" width="100" height="56" rx="5" />
+          <text class="b-chip-small" x="318" y="72" text-anchor="middle">AI model</text>
+          <text class="b-chip-sub" x="318" y="90" text-anchor="middle">runs locally</text>
+          <text class="b-silk" x="374" y="58">U2</text>
+
+          <!-- the Pis -->
+          @for (pi of [{ y: 48, name: 'web Pi' }, { y: 184, name: 'display Pi' }, { y: 328, name: 'one more Pi' }]; track pi.name; let i = $index) {
+            <rect class="b-pi" x="490" [attr.y]="pi.y" width="118" height="72" rx="6" />
+            @for (c of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]; track c) {
+              <circle class="b-gpio" [attr.cx]="502 + c * 9.4" [attr.cy]="pi.y + 9" r="1.9" />
+              <circle class="b-gpio" [attr.cx]="502 + c * 9.4" [attr.cy]="pi.y + 16" r="1.9" />
+            }
+            <text class="b-label" x="502" [attr.y]="pi.y + 46">{{ pi.name }}</text>
+            <circle class="b-led-pwr" cx="580" [attr.cy]="pi.y + 58" r="3.2" />
+            <circle class="b-led-act" cx="592" [attr.cy]="pi.y + 58" r="3.2" [style.--d]="(0.9 + i * 0.15) + 's'" />
+          }
+
+          <!-- the websites -->
+          @for (s of [{ x: 150, n: 'example.com' }, { x: 265, n: 'example.org' }, { x: 380, n: 'example.net' }]; track s.n) {
+            <rect class="b-site" [attr.x]="s.x" y="352" width="105" height="28" rx="14" />
+            <text class="b-site-name" [attr.x]="s.x + 52.5" y="370" text-anchor="middle">{{ s.n }}</text>
+          }
+          <text class="b-silk b-rev" x="36" y="420">laezy-dashboard  rev 2</text>
+        </svg>
+      </figure>
+    </section>
+
+    <!-- what it does: each with a small made-up example -->
+    <section class="l-features" aria-labelledby="what">
+      <h2 id="what">What it does</h2>
+
+      <article class="l-row">
+        <div class="l-copy">
+          <h3>See every Pi at a glance</h3>
+          <p>Temperature, memory, disk and uptime for each Pi, the services I care about, and whether updates or a
+            restart are waiting. It checks again every 30 seconds.</p>
+        </div>
+        <div class="mock m-pi" aria-hidden="true">
+          <div class="m-head"><i class="m-dot ok"></i><b>web-pi</b><span>up 12 days</span></div>
+          <div class="m-stats">
+            <div><span>Temperature</span><b>48°C</b></div>
+            <div><span>Memory</span><b>41%</b></div>
+            <div><span>Disk</span><b>31%</b></div>
+          </div>
+          <div class="m-meter"><i style="width: 41%"></i></div>
+          <ul class="m-list">
+            <li><i class="m-dot ok"></i>web server</li>
+            <li><i class="m-dot ok"></i>dashboard</li>
+            <li><i class="m-dot warn"></i>3 updates waiting</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="l-row flip">
+        <div class="l-copy">
+          <h3>Publish a website with one press</h3>
+          <p>A deploy pulls the latest code, builds it and swaps it in, keeping the last three versions for a
+            one-press rollback. Adding a new site sets up the web server and HTTPS by itself, and a maintenance
+            page can go up while I work on one.</p>
+        </div>
+        <pre class="mock m-term" aria-hidden="true"><span class="m-cmd">deploy example.com</span>
+<span class="m-ok">✓</span> pulled 2 new commits
+<span class="m-ok">✓</span> built in 41 s
+<span class="m-ok">✓</span> published, previous version kept
+<span class="m-ok">✓</span> https://example.com answers 200</pre>
+      </article>
+
+      <article class="l-row">
+        <div class="l-copy">
+          <h3>Fix things without SSH</h3>
+          <p>A full terminal in the browser, services I can start, stop and follow live, and a file editor that keeps
+            a copy of every version it saves. System updates install from here too.</p>
+        </div>
+        <div class="mock m-svcs" aria-hidden="true">
+          <div class="m-svc"><i class="m-dot ok"></i><span>web server</span><em>running</em><b>Restart</b></div>
+          <div class="m-svc"><i class="m-dot ok"></i><span>photo-sync</span><em>running</em><b>Logs</b></div>
+          <div class="m-svc"><i class="m-dot bad"></i><span>backup-job</span><em class="bad">failed</em><b class="ai">✦ Explain</b></div>
+        </div>
+      </article>
+
+      <article class="l-row flip">
+        <div class="l-copy">
+          <h3>Search the logs</h3>
+          <p>Every site's visits and errors can be searched, a bit like Splunk: filter by status, page or visitor,
+            zoom into a spike on the timeline, and see the top pages, where visitors came from and how much of the
+            traffic is bots.</p>
+        </div>
+        <div class="mock m-logs" aria-hidden="true">
+          <div class="m-search">status=404 -bot</div>
+          <div class="m-bars">
+            @for (h of [22, 30, 26, 34, 28, 40, 64, 52, 38, 30, 36, 33, 41, 29]; track $index) {
+              <i [style.height.%]="h" [class.hi]="h > 50"></i>
+            }
+          </div>
+          <div class="m-line"><span>21:04</span><b class="s4">404</b><code>/old-blog-post</code></div>
+          <div class="m-line"><span>21:02</span><b class="s4">404</b><code>/favicon-32.png</code></div>
+        </div>
+      </article>
+
+      <article class="l-row">
+        <div class="l-copy">
+          <h3>A small AI that runs on the Pi</h3>
+          <p>An open-source model on the web Pi explains failed deploys and services in plain English, writes a
+            morning summary of anything that needs attention, and sums up who visited each site. It only reads what
+            the dashboard hands it, and nothing is sent to an outside AI service.</p>
+        </div>
+        <div class="mock m-ai" aria-hidden="true">
+          <div class="m-ai-head">✦ What went wrong</div>
+          <p>The build stopped because Node ran out of memory. Try the deploy again with
+            <code>NODE_OPTIONS=--max-old-space-size=1024</code>.</p>
+          <small>Written by the small model on the Pi</small>
+        </div>
+      </article>
+    </section>
+
+    <section class="l-more">
+      <div>
+        <h2>How it fits together</h2>
+        <p>The dashboard runs on the web Pi, behind the same web server as the websites. When I press a button, it
+          connects to the right Pi over SSH, runs a small script and streams the output to my screen as it happens.
+          It installs on a phone like an app and reconnects by itself.</p>
+        <p class="l-small">Built with Angular and Flask. The AI runs on Ollama.</p>
+      </div>
+      <div>
+        <h2>Who can use it</h2>
+        <p>Only me. Signing in takes a password and a code from an authenticator app, every action is written to a
+          log, and this tour doesn't load anything from the Pis.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="l-foot">Laezy Dashboard, {{ year }}. A personal project, not a service you can sign up for.</footer>
+
+  <!-- sign in -->
+  @if (sheet()) {
+    <div class="l-scrim" (click)="closeSignin()"></div>
+    <div class="l-sheet" role="dialog" aria-modal="true" aria-labelledby="signin-title">
+      <form (ngSubmit)="submit()">
+        <div class="l-sheet-head">
+          <h2 id="signin-title">Sign in</h2>
+          <button type="button" class="l-x" (click)="closeSignin()" aria-label="Close">✕</button>
+        </div>
+        @if (notConfigured()) {
+          <p class="note warn">No login has been set up yet. On the web Pi run:<br>
+            <code>cd ~/dashboard/server &amp;&amp; .venv/bin/python manage.py setup</code></p>
+        }
+        <label for="u">Username</label>
+        <input #user id="u" name="username" [(ngModel)]="username" autocomplete="username" required>
+        <label for="p">Password</label>
+        <input id="p" name="password" type="password" [(ngModel)]="password" autocomplete="current-password" required>
+        <label for="c">Code from your authenticator app</label>
+        <input id="c" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="7" placeholder="123 456" class="l-code" required>
+        @if (error()) { <p class="note bad">{{ error() }}</p> }
+        <button class="l-btn wide" type="submit" [disabled]="busy()">
+          @if (busy()) { <span class="spin"></span> } Sign in
+        </button>
+      </form>
+    </div>
+  }
+</div>
