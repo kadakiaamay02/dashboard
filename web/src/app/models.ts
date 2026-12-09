@@ -88,6 +88,19 @@ export interface State {
   status: Status;
   jobs: JobSummary[];
   user: string;
+  problems?: Problem[];      // what the dashboard could try to fix (server/fixes.py)
+}
+
+/** Something wrong that "Fix it" can look into. */
+export interface Problem { id: string; kind: string; title: string; detail?: string | null; state?: string; }
+
+/** One fix the dashboard can run. The commands are shown before anything runs. */
+export interface Fix { id: string; title: string; about: string; danger: boolean; commands: string[]; }
+
+/** What "Fix it" found: the AI's pick (or none) out of the fixes that make sense. */
+export interface FixSuggestion {
+  id: string; problem: Problem; pick: string | null; why: string; ai_error: string | null;
+  fixes: Fix[]; evidence: string | null; model: string;
 }
 
 export interface SessionInfo { authenticated: boolean; user: string | null; login_configured: boolean; }

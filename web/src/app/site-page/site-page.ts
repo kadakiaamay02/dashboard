@@ -9,6 +9,7 @@ import { ago } from '../format';
 import { Jobs } from '../jobs.service';
 import { SiteAction, SiteInfo, VisitorStats } from '../models';
 import { Toast } from '../toast.service';
+import { Ask, Dialog } from '../dialog/dialog.service';
 
 /** One website: what's live, where its files are, and the things you'd otherwise SSH in for. */
 @Component({
@@ -20,6 +21,7 @@ export class SitePage implements OnInit {
   private api = inject(Api);
   readonly jobs = inject(Jobs);
   private toast = inject(Toast);
+  private dialog = inject(Dialog);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
 
@@ -134,42 +136,51 @@ export class SitePage implements OnInit {
   private async start(p: Promise<{ id: string }>) {
     try { this.jobs.watch(await p); } catch (e) { this.toast.show(e); }
   }
-  private act(action: SiteAction, question: string, extra: { release?: string; confirm?: string } = {}) {
-    if (confirm(question)) this.start(this.api.siteAction(this.domain, action, extra));
+  private async act(action: SiteAction, ask: Ask, extra: { release?: string; confirm?: string } = {}) {
+    if (await this.dialog.confirm(ask)) this.start(this.api.siteAction(this.domain, action, extra));
   }
 
-  deploy() {
-    if (confirm(`Deploy ${this.domain}?\n\nPulls the latest code, builds it and publishes it. The current version is kept so you can roll back.`))
+  async deploy() {
+    if (await this.dialog.confirm({ title: `Deploy ${this.domain}?`, ok: 'Deploy',
+      body: 'Pulls the latest code, builds it and publishes it. The current version is kept so you can roll back.' }))
       this.start(this.api.deploySite(this.domain));
   }
   maintenance(on: boolean) {
     this.act(on ? 'maintenance-on' : 'maintenance-off', on
-      ? `Show the “Back soon” page on ${this.domain}?\n\nYour site is kept safe and deploys still update it. Switch it off to go live again.`
-      : `Take ${this.domain} out of maintenance and show the real site again?`);
+      ? { title: `Show the “Back soon” page on ${this.domain}?`, ok: 'Show “Back soon”',
+          body: 'Your site is kept safe and deploys still update it. Switch it off to go live again.' }
+      : { title: `Take ${this.domain} out of maintenance?`, body: 'Visitors see the real site again.', ok: 'Go live' });
   }
   rollback() {
     if (!this.release) return;
-    this.act('rollback', `Roll ${this.domain} back to ${this.releaseLabel(this.release)}?\n\nThe version that’s live now is kept, so you can switch back.`,
-      { release: this.release });
+    this.act('rollback', { title: `Roll ${this.domain} back to ${this.releaseLabel(this.release)}?`, ok: 'Roll back',
+      body: 'The version that’s live now is kept, so you can switch back.' }, { release: this.release });
   }
-  renew() { this.act('renew', `Renew the HTTPS certificate for ${this.domain} now?\n\nCertbot renews automatically; this is only needed if that failed.`); }
-  getHttps() {
-    if (confirm(`Request a Let's Encrypt certificate for ${this.domain}?\n\nDNS must already point at your Pi.`)) this.start(this.api.getHttps(this.domain));
+  renew() {
+    this.act('renew', { title: `Renew the HTTPS certificate for ${this.domain} now?`, ok: 'Renew',
+      body: 'Certbot renews automatically; this is only needed if that failed.' });
+  }
+  async getHttps() {
+    if (await this.dialog.confirm({ title: `Get an HTTPS certificate for ${this.domain}?`, ok: 'Get certificate',
+      body: 'Asks Let’s Encrypt for a free certificate.', warn: 'The domain’s DNS must already point at your Pi.' }))
+      this.start(this.api.getHttps(this.domain));
   }
   addWww() {
-    this.act('www', `Make ${this.www()} work and send it to ${this.domain}?\n\nAdds it to the web server and the certificate. ` +
-      `Your DNS needs a record for www first (an A record to your IP, or a CNAME to ${this.domain}).`);
+    this.act('www', { title: `Make ${this.www()} work too?`, ok: `Add ${this.www()}`,
+      body: `Adds it to the web server and the certificate, and sends visitors on to ${this.domain}.`,
+      warn: `Your DNS needs a record for www first (an A record to your IP, or a CNAME to ${this.domain}).` });
   }
   async removeFromDashboard() {
-    if (!confirm(`Remove ${this.domain} from the dashboard?\n\nThis only stops tracking it here. Nothing on the Pi is changed.`)) return;
+    if (!(await this.dialog.confirm({ title: `Remove ${this.domain} from the dashboard?`, ok: 'Remove',
+      body: 'This only stops tracking it here. Nothing on the Pi is changed.' }))) return;
     try { await this.api.removeSite(this.domain); await this.api.load(); this.router.navigate(['/']); } catch (e) { this.toast.show(e); }
   }
-  deleteFromServer() {
-    const typed = prompt(
-      `Delete ${this.domain} from the Pi?\n\nIts web server config and HTTPS certificate are removed and its published files are moved to a ` +
-      `backup folder on the Pi. Your source code is left alone.\n\nType the domain to confirm:`);
+  async deleteFromServer() {
+    const typed = await this.dialog.prompt({
+      title: `Delete ${this.domain} from the Pi?`, ok: 'Delete site', danger: true, mustType: this.domain,
+      body: 'Its web server config and HTTPS certificate are removed, and its published files are moved to a backup folder on the Pi. ' +
+            'Your source code is left alone.' });
     if (typed == null) return;
-    if (typed.trim().toLowerCase() !== this.domain) { this.toast.show('That didn’t match, so nothing was deleted.'); return; }
     this.start(this.api.siteAction(this.domain, 'delete', { confirm: this.domain }));
   }
 }

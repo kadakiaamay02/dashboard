@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { AddSite } from '../add-site/add-site';
 import { Assistant } from '../assistant/assistant';
+import { Problems } from '../fix/problems';
 import { Api } from '../api.service';
 import { Console } from '../console/console';
 import { Jobs } from '../jobs.service';
@@ -15,7 +16,7 @@ import { Toast } from '../toast.service';
 
 @Component({
   selector: 'app-dashboard',
-  imports: [PiCard, SitesTable, Console, AddSite, EditPi, Assistant],
+  imports: [PiCard, SitesTable, Console, AddSite, EditPi, Assistant, Problems],
   templateUrl: './dashboard.html',
 })
 export class Dashboard implements OnInit, OnDestroy {

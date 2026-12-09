@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { Api, errorText } from '../api.service';
 import { Pi } from '../models';
 import { Toast } from '../toast.service';
+import { Dialog } from '../dialog/dialog.service';
 
 /** One dialog for adding a new Pi and for changing (or removing) an existing one. */
 @Component({
@@ -13,6 +14,7 @@ import { Toast } from '../toast.service';
 export class EditPi {
   private api = inject(Api);
   private toast = inject(Toast);
+  private dialog = inject(Dialog);
   private dlg = viewChild.required<ElementRef<HTMLDialogElement>>('dlg');
 
   readonly title = signal('');
@@ -115,7 +117,8 @@ export class EditPi {
   }
 
   async remove() {
-    if (!confirm(`Remove ${this.form.name} from the dashboard?\n\nThis only stops watching it here. Nothing on the Pi is changed.`)) return;
+    if (!(await this.dialog.confirm({ title: `Remove ${this.form.name} from the dashboard?`, ok: 'Remove',
+      body: 'This only stops watching it here. Nothing on the Pi is changed.' }))) return;
     try {
       await this.api.removePi(this.id);
       this.close();

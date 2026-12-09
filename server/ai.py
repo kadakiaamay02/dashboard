@@ -74,9 +74,10 @@ def status(cfg):
     return out
 
 
-def generate(cfg, system, prompt, on_text=None, max_tokens=300, what="a request", wait=0.0):
+def generate(cfg, system, prompt, on_text=None, max_tokens=300, what="a request", wait=0.0, fmt=None):
     """Stream an answer. Calls on_text(chunk) as words arrive and returns the whole text.
-    Raises AIError with a message for the user. wait: seconds to wait if another answer is being written."""
+    Raises AIError with a message for the user. wait: seconds to wait if another answer is being written.
+    fmt: a JSON schema the answer must follow (Ollama structured outputs)."""
     s = settings(cfg)
     got = _busy.acquire(timeout=wait) if wait else _busy.acquire(blocking=False)
     if not got:
@@ -91,6 +92,9 @@ def generate(cfg, system, prompt, on_text=None, max_tokens=300, what="a request"
             "keep_alive": "5m",
             "options": {"temperature": 0.2, "num_predict": max_tokens, "num_ctx": 4096, "num_thread": 3},
         }
+        if fmt:
+            body["format"] = fmt
+            body["options"]["temperature"] = 0
         try:
             resp = _request(s["url"] + "/api/chat", body, timeout=240)   # loading the model can take a while
         except urllib.error.HTTPError as e:

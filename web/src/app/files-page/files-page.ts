@@ -5,6 +5,7 @@ import { Api, errorText } from '../api.service';
 import { ago } from '../format';
 import { FileBackup, FileEntry, FileRead } from '../models';
 import { Toast } from '../toast.service';
+import { Dialog } from '../dialog/dialog.service';
 
 /** Browse a Pi's files (?path=/folder) and edit text files (?file=/path). */
 @Component({
@@ -17,6 +18,7 @@ export class FilesPage implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private toast = inject(Toast);
+  private dialog = inject(Dialog);
   protected readonly ago = ago;
 
   piId = '';
@@ -71,8 +73,8 @@ export class FilesPage implements OnInit {
   }
 
   // ------------------------------------------------------------------ navigation
-  go(path: string) {
-    if (!this.leaveEditor()) return;
+  async go(path: string) {
+    if (!(await this.leaveEditor())) return;
     this.router.navigate([], { relativeTo: this.route, queryParams: { path } });
   }
   edit(path: string) { this.router.navigate([], { relativeTo: this.route, queryParams: { file: path } }); }
@@ -164,14 +166,17 @@ export class FilesPage implements OnInit {
     }
   }
 
-  revert() {
-    if (confirm('Throw away your unsaved changes?')) this.content.set(this.original());
+  async revert() {
+    if (await this.dialog.confirm({ title: 'Throw away your unsaved changes?', ok: 'Throw away', cancel: 'Keep editing', danger: true }))
+      this.content.set(this.original());
   }
 
   async restore(name: string) {
     const f = this.file();
     if (!f || !name) return;
-    if (!confirm(`Put back the version saved ${name.replace('_', ' at ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2')}?\n\nThe current version is backed up first, so you can undo this.`)) return;
+    if (!(await this.dialog.confirm({
+      title: `Put back the version saved ${name.replace('_', ' at ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2')}?`, ok: 'Put it back',
+      body: 'The current version is backed up first, so you can undo this.' }))) return;
     try {
       await this.api.files(this.piId, 'restore', { path: f.path, backup: name, sudo: this.sudo() });
       await this.openFile(f.path);
@@ -181,14 +186,16 @@ export class FilesPage implements OnInit {
     }
   }
 
-  closeEditor() {
-    if (!this.leaveEditor()) return;
+  async closeEditor() {
+    if (!(await this.leaveEditor())) return;
     this.original.set(this.content());
     this.router.navigate([], { relativeTo: this.route, queryParams: { path: this.path() } });
   }
 
-  private leaveEditor() {
-    return !this.file() || !this.dirty() || confirm('You have unsaved changes. Leave without saving?');
+  private async leaveEditor() {
+    return !this.file() || !this.dirty() || this.dialog.confirm({
+      title: 'Leave without saving?', body: `Your changes to ${this.file()!.name} will be lost.`,
+      ok: 'Leave without saving', cancel: 'Keep editing', danger: true });
   }
 
   @HostListener('window:beforeunload', ['$event'])
@@ -215,17 +222,19 @@ export class FilesPage implements OnInit {
     return `/api/pis/${this.piId}/files/download?${q}`;
   }
 
-  newFile() {
-    const name = prompt('Name of the new file:');
-    if (!name || name.includes('/')) return;
+  async newFile() {
+    const name = await this.dialog.prompt({ title: 'New file', label: 'Name', placeholder: 'notes.txt', ok: 'Create', mono: true,
+      body: `In ${this.path()}`, check: fileName });
+    if (!name) return;
     const path = this.join(this.path(), name);
     sessionStorage.setItem('files-new', path);
     this.edit(path);
   }
 
   async newFolder() {
-    const name = prompt('Name of the new folder:');
-    if (!name || name.includes('/')) return;
+    const name = await this.dialog.prompt({ title: 'New folder', label: 'Name', ok: 'Create', mono: true,
+      body: `In ${this.path()}`, check: fileName });
+    if (!name) return;
     try {
       await this.api.files(this.piId, 'mkdir', { path: this.join(this.path(), name), sudo: this.sudo() });
       this.openFolder(this.path());
@@ -234,8 +243,9 @@ export class FilesPage implements OnInit {
 
   async remove(e: FileEntry) {
     const isDir = e.type === 'dir';
-    const msg = isDir ? `Delete the empty folder ${e.name}?` : `Delete ${e.name}?\n\nA copy is kept in the backups, so it can be recovered.`;
-    if (!confirm(msg)) return;
+    if (!(await this.dialog.confirm(isDir
+      ? { title: `Delete the empty folder ${e.name}?`, ok: 'Delete', danger: true }
+      : { title: `Delete ${e.name}?`, body: 'A copy is kept in the backups, so it can be recovered.', ok: 'Delete', danger: true }))) return;
     try {
       await this.api.files(this.piId, 'delete', { path: this.join(this.path(), e.name), sudo: this.sudo() });
       this.openFolder(this.path());
@@ -249,7 +259,8 @@ export class FilesPage implements OnInit {
       try {
         await this.api.upload(this.piId, this.path(), f, this.sudo(), false);
       } catch (e) {
-        if (errorText(e).includes('already exists') && confirm(`${f.name} already exists here. Replace it? (The old one is backed up.)`)) {
+        if (errorText(e).includes('already exists') && await this.dialog.confirm({
+          title: `Replace ${f.name}?`, body: 'A file with that name is already here. The old one is backed up first.', ok: 'Replace' })) {
           try { await this.api.upload(this.piId, this.path(), f, this.sudo(), true); } catch (e2) { this.toast.show(e2); }
         } else if (!errorText(e).includes('already exists')) {
           this.toast.show(e);
@@ -272,4 +283,11 @@ export class FilesPage implements OnInit {
       : d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
   }
   backupLabel(b: FileBackup) { return `${this.when(b.mtime)} ${new Date(b.mtime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${this.size(b.size)}`; }
+}
+
+/** What's wrong with a new file or folder name, if anything. */
+function fileName(v: string): string | null {
+  if (v.includes('/')) return 'Just the name, without a /';
+  if (v === '.' || v === '..') return 'Pick another name';
+  return null;
 }

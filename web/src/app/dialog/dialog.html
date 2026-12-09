@@ -1,0 +1,31 @@
+<dialog #dlg class="ask" [class.danger]="d.open()?.danger" (cancel)="$event.preventDefault(); cancel()" (mousedown)="backdrop($event)"
+        aria-labelledby="ask-title" aria-describedby="ask-body">
+  @if (d.open(); as o) {
+    <form (submit)="submit($event)" novalidate>
+      <div class="dlg-h" id="ask-title">{{ o.title }}</div>
+      <div class="dlg-b" id="ask-body">
+        @for (p of paras(); track $index) { <p>{{ p }}</p> }
+        @if (o.code) { <pre class="ask-code">{{ o.code }}</pre> }
+        @if (o.warn) { <p class="ask-warn"><span aria-hidden="true">⚠</span> {{ o.warn }}</p> }
+        @if (o.kind === 'prompt') {
+          @if (o.label || o.mustType != null) {
+            <label for="ask-in">
+              @if (o.mustType != null) { Type <b class="ask-type">{{ o.mustType }}</b> to confirm } @else { {{ o.label }} }
+            </label>
+          }
+          <input id="ask-in" [class.mono-input]="o.mono || o.mustType != null" [value]="text()" (input)="text.set($any($event.target).value)"
+                 [placeholder]="o.placeholder ?? (o.mustType ?? '')" autocomplete="off" autocapitalize="off" spellcheck="false"
+                 [attr.aria-invalid]="touched() && !!problem()">
+          @if (problem() && (touched() || text())) { <div class="ask-err">{{ problem() }}</div> }
+        }
+      </div>
+      <div class="dlg-f">
+        @if (o.kind !== 'alert') {
+          <button type="button" class="btn ghost dlg-cancel" (click)="cancel()">{{ o.cancel ?? 'Cancel' }}</button>
+        }
+        <button type="submit" class="btn dlg-ok" [class.primary]="!o.danger" [class.danger]="o.danger"
+                [disabled]="o.kind === 'prompt' && problem() != null">{{ o.ok ?? 'OK' }}</button>
+      </div>
+    </form>
+  }
+</dialog>

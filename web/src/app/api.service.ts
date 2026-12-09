@@ -86,6 +86,7 @@ export class Api {
   }
   aiSetup(body: { model?: string; remove?: boolean }) { return this.job('/api/ai/setup', body); }
   digest() { return firstValueFrom(this.http.get<{ latest: Digest | null; writing: string | null; error: string | null; printed: PrintLog | null }>('/api/ai/digest')); }
+  applyFix(id: string, fix: string) { return firstValueFrom(this.http.post<JobSummary>('/api/fix/apply', { id, fix })); }
   printDigest() { return firstValueFrom(this.http.post<{ printed: PrintLog }>('/api/ai/digest/print', {})); }
   newDigest() { return firstValueFrom(this.http.post<{ writing: string }>('/api/ai/digest', {})); }
 

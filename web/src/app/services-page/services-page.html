@@ -51,6 +51,9 @@
           @if (aiReady() && (s.active === 'failed' || s.active === 'activating') && explaining() !== s.name) {
             <button class="btn small ai-btn" (click)="explain(s)" title="Read its recent log and explain what went wrong">✦ Explain</button>
           }
+          @if (s.active === 'failed') {
+            <button class="btn small fix-btn" (click)="fix(s)" title="Look into it and suggest a fix. Nothing runs until you approve it.">Fix it</button>
+          }
           <a class="btn small" routerLink="/term" [queryParams]="{ pi: piId, service: s.name }" title="Follow the log live">Logs</a>
           @if (s.active === 'active') {
             <button class="btn small" [disabled]="busy()" (click)="act(s, 'restart')">Restart</button>

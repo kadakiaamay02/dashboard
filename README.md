@@ -160,13 +160,34 @@ Answers take a while on a Pi: up to a minute for the first one while the model l
         "print_hour": 9, "print_url": "http://127.0.0.1:5000/notes/print", "print_width": 32 }
 ```
 
-- `model`: any model from [ollama.com/library](https://ollama.com/library). **Change model** on the card downloads it and switches. `qwen3.5:0.8b` is fastest; `gemma4:e2b` writes better but needs more memory.
+- `model`: any model from [ollama.com/library](https://ollama.com/library). **Change model** on the card downloads it and switches. `qwen3.5:0.8b` is fastest. `qwen3.5:4b` is smarter, so it picks fixes more reliably, but it writes at about half the speed and needs an 8 GB Pi; for it the memory cap goes up to 6 GB by itself. Models of 6B and up are refused: they don't fit next to the websites.
 - `digest_hour`: when the morning summary is written. `null` turns it off.
 - `digest_email`: also email it to this address, using the Pi's `mail` command like your deploy emails.
-- `print_hour`: when the summary goes to the receipt printer, through your API's `/notes/print` (it runs on the same Pi). If it's not written yet, it's written first. It prints once a day, only between `print_hour` and 3 hours later, so a restart in the evening doesn't print a morning summary. If the printer is off or out of paper, it tries again every 10 minutes, up to 4 times; the card shows **didn't print**, and hovering it shows why. `null` turns it off.
+- `print_hour`: when the summary goes to the receipt printer, through your API's `/notes/print` (it runs on the same Pi). The receipt has just the date and the summary; the facts are only printed on days the AI couldn't write one. If it's not written yet, it's written first. It prints once a day, only between `print_hour` and 3 hours later, so a restart in the evening doesn't print a morning summary. If the printer is off or out of paper, it tries again every 10 minutes, up to 4 times; the card shows **didn't print**, and hovering it shows why. `null` turns it off.
 - `print_width`: characters per line on the receipt. 32 fits 58 mm paper; use 48 for 80 mm paper.
 
 **Remove** on the card stops Ollama and deletes the models.
+
+### Fix it
+
+When something the dashboard can fix goes wrong, it's listed under **Needs attention** on the dashboard, with a **Fix it** button. Failed services on a Pi's Services page have one too.
+
+**Fix it** looks on the Pi first (the service's log, what's holding a port, a web server config test, how much disk space could be freed) and then shows you what it would do and the exact commands. **Nothing runs until you press Fix it in that box.** Afterwards it checks whether the problem is gone and says so in the console.
+
+The fixes are a fixed list, written in `server/fixes.py`:
+
+| Problem | Fixes it can offer |
+|---|---|
+| A service failed | Restart it · start it and turn it on at boot · stop the service holding its port (e.g. nginx on port 80 when Apache needs it), then start it |
+| A website is down | Start its web server · roll back to the previous version, when the site errors on the Pi itself |
+| HTTPS certificate expiring or missing | Renew it · get a new one · turn automatic renewal back on |
+| Disk nearly full | Empty the apt download cache and trim the system log to 200 MB |
+| Pi needs a restart after updates | Restart the Pi |
+| Your API isn't answering | Run its deploy command |
+
+Plain rules decide which fixes make sense. A restart isn't offered when the config test fails, for example, because it would fail too. The AI then picks one, or none, and says why in a sentence. It can only choose from that list, and the commands are built by the dashboard, never written by the AI. Without the AI, the dashboard suggests the likeliest fix itself and says so.
+
+If nothing on the list fits (a typo in a config file, a DNS or power problem), it says so and explains what it found.
 
 ### Flight captions on the LED matrix
 
@@ -246,6 +267,7 @@ cd ..\web; npm install; npm start         # app on http://localhost:4200, /api i
 | `web/` | The Angular app: `dashboard`, `assistant`, `ai-answer`, `site-logs`, `pi-card`, `sites-table`, `site-page`, `terminal`, `services-page`, `files-page`, `console`, `add-site`, `edit-pi`, `login` |
 | `server/app.py` | The API: status polling every 30 s, actions, live output streaming |
 | `server/streams.py` | Browser terminals and live logs (an SSH session per tab, streamed to the page) |
+| `server/fixes.py` | Fix it: the problems it can fix, the fixed list of fixes, and asking the model to pick one |
 | `server/ai.py` | Talks to the local model: one answer at a time, log trimming, the prompts |
 | `server/auth.py`, `server/manage.py` | Password and authenticator login |
 | `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh`, `ai-setup.sh`, `digest.py`, `visitors.py`, `logquery.py` |

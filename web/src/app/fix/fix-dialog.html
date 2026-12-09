@@ -1,0 +1,64 @@
+<dialog #dlg class="ask fix-dlg" [class.danger]="fix()?.danger" (cancel)="$event.preventDefault(); cancel()" (mousedown)="backdrop($event)"
+        aria-labelledby="fix-title">
+  @if (f.problem(); as p) {
+    <div class="dlg-h" id="fix-title">{{ p.title }}</div>
+    <div class="dlg-b">
+      @switch (f.state()) {
+        @case ('looking') {
+          <p class="fix-looking"><span class="spin"></span> {{ f.step() }}…</p>
+          <p class="faint">Nothing is changed yet. On a Pi the AI can take up to a minute.</p>
+        }
+        @case ('error') {
+          <p class="ask-warn">{{ f.error() }}</p>
+        }
+        @default {
+          @if (f.result(); as r) {
+            @if (r.why) {
+              <p class="fix-why"><span class="ai-mark" aria-hidden="true">✦</span> {{ r.why }}</p>
+            } @else if (r.ai_error) {
+              <p class="faint">{{ r.ai_error }}</p>
+            }
+            @if (!r.fixes.length) {
+              <p>There’s no safe fix the dashboard can run for this one.</p>
+            } @else if (!r.pick) {
+              <p>The AI doesn’t think any of these would help. You can still run one:</p>
+            }
+            @if (r.fixes.length) {
+              <div class="fix-list" role="radiogroup" aria-label="Fixes">
+                @for (x of (picked() ? [picked()!].concat(others()) : r.fixes); track x.id) {
+                  <label class="fix-opt" [class.on]="f.chosen() === x.id">
+                    <input type="radio" name="fix" [value]="x.id" [checked]="f.chosen() === x.id" (change)="f.chosen.set(x.id)">
+                    <span>
+                      <b>{{ x.title }}</b>@if (x.id === r.pick) { <span class="pill fix-pill">suggested</span> }
+                      <span class="fix-about">{{ x.about }}</span>
+                    </span>
+                  </label>
+                }
+              </div>
+            }
+            @if (fix(); as x) {
+              <div class="fix-run-h">This runs on the Pi:</div>
+              <pre class="ask-code">@for (c of x.commands; track $index) {$ {{ c }}
+}</pre>
+              @if (x.danger) { <p class="ask-warn"><span aria-hidden="true">⚠</span> This stops or restarts something else on the Pi. Check it’s what you want.</p> }
+            }
+            @if (r.evidence) {
+              <details class="fix-ev"><summary>What it looked at</summary><pre>{{ r.evidence }}</pre></details>
+            }
+          }
+        }
+      }
+    </div>
+    <div class="dlg-f">
+      <button type="button" class="btn ghost dlg-cancel" (click)="cancel()">{{ f.state() === 'ready' && !fix() ? 'Close' : 'Cancel' }}</button>
+      @if (f.state() === 'ready' || f.state() === 'applying') {
+        @if (fix()) {
+          <button type="button" class="btn dlg-ok" [class.primary]="!fix()!.danger" [class.danger]="fix()!.danger"
+                  [disabled]="f.state() === 'applying'" (click)="f.apply()">{{ f.state() === 'applying' ? 'Starting…' : 'Fix it' }}</button>
+        }
+      } @else if (f.state() === 'error') {
+        <button type="button" class="btn" (click)="f.open(p)">Try again</button>
+      }
+    </div>
+  }
+</dialog>

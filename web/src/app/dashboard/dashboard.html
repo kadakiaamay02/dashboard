@@ -13,6 +13,7 @@
 <main class="page" [class.console-open]="jobs.open()">
   @if (state(); as st) {
     <app-assistant />
+    <app-problems />
     <h2>
       Raspberry Pis <span class="count">{{ st.config.pis.length }}</span>
       <span class="spacer"></span>

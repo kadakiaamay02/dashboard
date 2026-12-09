@@ -5,6 +5,7 @@ import { level, throttleText, uptime } from '../format';
 import { Jobs } from '../jobs.service';
 import { Pi, PiStatus } from '../models';
 import { Toast } from '../toast.service';
+import { Dialog } from '../dialog/dialog.service';
 
 @Component({
   selector: 'app-pi-card',
@@ -15,6 +16,7 @@ export class PiCard {
   private api = inject(Api);
   private jobs = inject(Jobs);
   private toast = inject(Toast);
+  private dialog = inject(Dialog);
 
   readonly pi = input.required<Pi>();
   readonly status = input<PiStatus | undefined>();
@@ -52,28 +54,32 @@ export class PiCard {
     try { this.jobs.watch(await p); this.api.load(); } catch (e) { this.toast.show(e); }
   }
 
-  deploy() {
+  async deploy() {
     const pi = this.pi();
-    if (confirm(`Deploy on ${pi.name}?\n\n$ ${pi.deploy}`)) this.run(this.api.deployPi(pi.id));
+    if (await this.dialog.confirm({ title: `Deploy on ${pi.name}?`, body: 'Runs this on the Pi:', code: `$ ${pi.deploy}`, ok: 'Deploy' }))
+      this.run(this.api.deployPi(pi.id));
   }
-  service(name: string, action: 'restart' | 'logs') {
-    if (action === 'restart' && !confirm(`Restart ${name} on ${this.pi().name}?`)) return;
+  async service(name: string, action: 'restart' | 'logs') {
+    if (action === 'restart' && !(await this.dialog.confirm({ title: `Restart ${name} on ${this.pi().name}?`, ok: 'Restart' }))) return;
     this.run(this.api.service(this.pi().id, name, action));
   }
-  installUpdates() {
+  async installUpdates() {
     this.menuOpen.set(false);
     const pi = this.pi(), n = this.status()?.updates;
     const what = n ? `${n} update${n === 1 ? '' : 's'}` : 'all pending updates';
-    if (!confirm(`Install ${what} on ${pi.name}?\n\nThis can take several minutes (longer on a Pi Zero). Services may restart briefly while ` +
-                 `they update. Config files you've changed are kept.`)) return;
+    if (!(await this.dialog.confirm({
+      title: `Install ${what} on ${pi.name}?`, ok: 'Install',
+      body: 'This can take several minutes (longer on a Pi Zero). Services may restart briefly while they update. ' +
+            'Config files you’ve changed are kept.' }))) return;
     this.run(this.api.upgrade(pi.id));
   }
 
-  command(which: string) {
+  async command(which: string) {
     this.menuOpen.set(false);
     if (which === 'reboot') {
       const pi = this.pi();
-      if (!confirm(`Reboot ${pi.name} (${pi.host})?\n\nEverything it runs will be down for about a minute.`)) return;
+      if (!(await this.dialog.confirm({ title: `Reboot ${pi.name}?`, ok: 'Reboot', danger: true,
+        body: `${pi.host}: everything it runs will be down for about a minute.` }))) return;
     }
     this.run(this.api.command(this.pi().id, which));
   }

@@ -451,3 +451,61 @@ button.link.faint { color: var(--faint); } button.link:hover { text-decoration: 
 .facts-h.bad-h { color: #ff8a8f; }
 .facts.attention { color: var(--text); }
 .facts.attention li::marker { color: var(--red); }
+
+/* the dashboard's own popups (dialog/dialog.ts), in place of the browser's confirm() and prompt() */
+dialog.ask { width: min(440px, 94vw); }
+dialog.ask .dlg-h { padding: 20px 22px 2px; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+dialog.ask .dlg-b { padding: 6px 22px 4px; color: var(--dim); font-size: 13.5px; }
+dialog.ask .dlg-b p { margin: 6px 0 0; }
+dialog.ask .dlg-b:empty { display: none; }
+dialog.ask .dlg-f { padding: 18px 22px 18px; }
+.ask-code { margin: 10px 0 0; padding: 9px 12px; background: #0f1218; border: 1px solid var(--line); border-radius: 8px;
+  font: 12px/1.5 var(--mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-warn { color: var(--amber); background: rgba(245,184,61,.08); border: 1px solid rgba(245,184,61,.22); border-radius: 8px; padding: 8px 11px; }
+dialog.ask.danger .ask-warn { color: #ff8a95; background: rgba(255,93,108,.08); border-color: rgba(255,93,108,.25); }
+.ask-type { font-family: var(--mono); font-weight: 600; color: var(--text); }
+.ask-err { color: var(--red); font-size: 12.5px; margin-top: 6px; }
+dialog.ask input[aria-invalid="true"] { border-color: rgba(255,93,108,.6); }
+.btn.danger { background: #9c2a37; border-color: #bb3746; color: #fff; } .btn.danger:hover { background: #b0303f; }
+.btn.danger:disabled:hover { background: #9c2a37; }
+.btn:focus-visible { outline: 2px solid rgba(106,168,255,.6); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.ask[open] { animation: ask-in .14s ease-out; }
+  dialog.ask[open]::backdrop { animation: ask-fade .14s ease-out; }
+}
+@keyframes ask-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@keyframes ask-fade { from { opacity: 0; } }
+@media (max-width: 560px) {
+  dialog.ask .dlg-f { flex-direction: column-reverse; }
+  dialog.ask .dlg-f .btn { width: 100%; padding: 10px; }
+}
+
+/* Fix it (fix/): the Needs attention list and the popup */
+.problems { background: var(--panel); border: 1px solid rgba(255,93,108,.28); border-radius: 12px; padding: 10px 16px 6px; margin: -6px 0 18px; }
+.problems-h { font-size: 12px; text-transform: uppercase; letter-spacing: 1.4px; color: var(--dim); font-weight: 600; margin-bottom: 4px; }
+.problems-h .count { font-family: var(--mono); color: var(--red); margin-left: 4px; }
+.problem { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.problem:first-of-type { border-top: 0; }
+.problem .dot { flex: none; }
+.problem .grow { min-width: 0; }
+.problem-d { font-size: 12px; overflow-wrap: anywhere; }
+.btn.fix-btn { border-color: rgba(37,208,124,.45); color: #7fe8b3; }
+.btn.fix-btn:hover { background: rgba(37,208,124,.1); border-color: var(--green); }
+dialog.fix-dlg { width: min(560px, 94vw); }
+.fix-looking { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.fix-why { color: var(--text); font-size: 14px; }
+.fix-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.fix-opt { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px;
+  cursor: pointer; color: var(--dim); font-size: 13px; }
+.fix-opt input { width: auto; margin-top: 3px; accent-color: var(--green); }
+.fix-opt b { color: var(--text); font-weight: 600; }
+.fix-opt.on { border-color: rgba(37,208,124,.5); background: rgba(37,208,124,.05); }
+.fix-about { display: block; margin-top: 2px; }
+.pill.fix-pill { margin-left: 6px; color: var(--green); background: rgba(37,208,124,.12); font-size: 11px; padding: 1px 7px; vertical-align: 1px; }
+.fix-run-h { margin-top: 14px; font-size: 12.5px; color: var(--dim); }
+.fix-run-h + .ask-code { margin-top: 5px; }
+.fix-ev { margin-top: 12px; font-size: 12.5px; }
+.fix-ev summary { cursor: pointer; color: var(--dim); }
+.fix-ev pre { max-height: 220px; overflow: auto; background: #0f1218; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px;
+  font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }
+@media (max-width: 560px) { .problem { flex-wrap: wrap; } .problem .fix-btn { margin-left: 18px; } }

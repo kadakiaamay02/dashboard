@@ -8,6 +8,8 @@ import { Console } from '../console/console';
 import { Jobs } from '../jobs.service';
 import { ServiceInfo } from '../models';
 import { Toast } from '../toast.service';
+import { Dialog } from '../dialog/dialog.service';
+import { Fixer } from '../fix/fixer.service';
 
 /** Stopping these can cut off the dashboard itself or your websites. */
 const CRITICAL: Record<string, string> = {
@@ -31,6 +33,8 @@ export class ServicesPage implements OnInit {
   private api = inject(Api);
   private jobs = inject(Jobs);
   private toast = inject(Toast);
+  private dialog = inject(Dialog);
+  private fixer = inject(Fixer);
   private route = inject(ActivatedRoute);
 
   piId = '';
@@ -96,10 +100,14 @@ export class ServicesPage implements OnInit {
     if (!pi) return;
     const why = CRITICAL[s.name];
     const verb = { start: 'Start', stop: 'Stop', restart: 'Restart', enable: 'Start at boot:', disable: 'Don’t start at boot:' }[action];
-    let msg = `${verb} ${s.name} on ${pi.name}?`;
-    if (why && (action === 'stop' || action === 'disable')) msg += `\n\n⚠ Careful: ${why}.`;
-    else if (why && action === 'restart') msg += `\n\nIt will be briefly unavailable (${why}).`;
-    if (!confirm(msg)) return;
+    const risky = !!why && (action === 'stop' || action === 'disable');
+    const ok = await this.dialog.confirm({
+      title: `${verb} ${s.name} on ${pi.name}?`,
+      ok: { start: 'Start', stop: 'Stop', restart: 'Restart', enable: 'Start at boot', disable: 'Don’t start at boot' }[action],
+      warn: risky ? `Careful: ${why}.` : undefined,
+      body: why && action === 'restart' ? `It will be briefly unavailable (${why}).` : undefined,
+      danger: risky });
+    if (!ok) return;
     try {
       this.jobs.watch(await this.api.service(pi.id, s.name, action));
       // refresh the list once the action has had time to finish
@@ -113,6 +121,11 @@ export class ServicesPage implements OnInit {
   readonly aiReady = computed(() => !!this.api.ai()?.installed);
   readonly ai = new AiRun();
   readonly explaining = signal<string | null>(null);
+
+  fix(s: ServiceInfo) {
+    const pi = this.pi();
+    if (pi) this.fixer.open({ id: `service:${pi.id}:${s.name.replace(/\.service$/, '')}`, kind: 'service', title: `${s.name} failed on ${pi.name}` });
+  }
 
   explain(s: ServiceInfo) {
     this.explaining.set(s.name);

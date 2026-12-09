@@ -5,6 +5,7 @@ import { ago } from '../format';
 import { Jobs } from '../jobs.service';
 import { Digest, PrintLog } from '../models';
 import { Toast } from '../toast.service';
+import { Dialog } from '../dialog/dialog.service';
 
 /** The dashboard's AI card: this morning's summary, and setting the model up. */
 @Component({
@@ -15,6 +16,7 @@ export class Assistant implements OnInit, OnDestroy {
   protected api = inject(Api);
   private jobs = inject(Jobs);
   private toast = inject(Toast);
+  private dialog = inject(Dialog);
 
   readonly ai = this.api.ai;
   readonly digest = signal<Digest | null>(null);
@@ -98,23 +100,28 @@ export class Assistant implements OnInit, OnDestroy {
     const st = this.ai();
     const m = model ?? st?.model ?? 'qwen3.5:2b';
     const where = st?.pi_name ?? 'the web server Pi';
-    const ok = confirm(
-      `Set up the AI on ${where}?\n\n` +
-      `It installs Ollama and downloads ${m} (a few GB, once). While it answers, it uses up to 3 of the 4 CPU cores ` +
-      `and at most 4 GB of memory, and it unloads after 5 idle minutes. It only listens on the Pi itself.`);
+    const ok = await this.dialog.confirm({
+      title: `Set up the AI on ${where}?`, ok: 'Set up',
+      body: `It installs Ollama and downloads ${m} (a few GB, once).\n\n` +
+            'While it answers, it uses up to 3 of the 4 CPU cores and at most 4 GB of memory, and it unloads after 5 idle minutes. ' +
+            'It only listens on the Pi itself.' });
     if (!ok) return;
     try { this.jobs.watch(await this.api.aiSetup({ model: m })); this.api.load(); setTimeout(() => this.poll(), 3000); }
     catch (e) { this.toast.show(e); }
   }
 
-  changeModel() {
-    const m = prompt('Which Ollama model? For example qwen3.5:2b (default), qwen3.5:0.8b (fastest), or gemma4:e2b (better, needs more memory).',
-      this.ai()?.model ?? 'qwen3.5:2b');
-    if (m && m.trim()) this.setup(m.trim().toLowerCase());
+  async changeModel() {
+    const m = await this.dialog.prompt({
+      title: 'Change model', label: 'Ollama model', value: this.ai()?.model ?? 'qwen3.5:2b', mono: true, ok: 'Next',
+      body: 'qwen3.5:2b is the default. qwen3.5:4b is smarter (better at picking fixes) but writes at about half the speed and needs ' +
+            'an 8 GB Pi. qwen3.5:0.8b is the fastest.',
+      check: (v) => /^[a-z0-9][a-z0-9._\/-]*(:[a-z0-9._-]+)?$/i.test(v) ? null : 'A model name looks like qwen3.5:2b' });
+    if (m) this.setup(m.toLowerCase());
   }
 
   async remove() {
-    if (!confirm(`Remove the AI from ${this.ai()?.pi_name}?\n\nStops Ollama and deletes the downloaded models to free the disk space. You can set it up again any time.`)) return;
+    if (!(await this.dialog.confirm({ title: `Remove the AI from ${this.ai()?.pi_name}?`, ok: 'Remove', danger: true,
+      body: 'Stops Ollama and deletes the downloaded models to free the disk space. You can set it up again any time.' }))) return;
     try { this.jobs.watch(await this.api.aiSetup({ remove: true })); setTimeout(() => this.poll(), 3000); }
     catch (e) { this.toast.show(e); }
   }

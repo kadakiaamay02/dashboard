@@ -34,6 +34,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import ai
 import auth
+import fixes
 import streams
 
 ROOT = Path(__file__).resolve().parent
@@ -426,6 +427,7 @@ def no_cache(resp):
 @app.errorhandler(403)
 @app.errorhandler(404)
 @app.errorhandler(409)
+@app.errorhandler(410)
 @app.errorhandler(429)
 @app.errorhandler(502)
 @app.errorhandler(504)
@@ -490,7 +492,8 @@ def state():
     cfg = load_config()
     with _jobs_lock:
         jobs = [JOBS[j].summary() for j in reversed(JOB_ORDER) if j in JOBS][:15]
-    return jsonify(config=cfg, status=STATUS, jobs=jobs, user=session.get("user"))
+    return jsonify(config=cfg, status=STATUS, jobs=jobs, user=session.get("user"),
+                   problems=fixes.problems(cfg, STATUS) if STATUS.get("refreshed") else [])
 
 
 @app.post("/api/refresh")
@@ -1271,9 +1274,14 @@ def ai_setup():
     body = request.get_json(silent=True) or {}
     remove = bool(body.get("remove"))
     model = str(body.get("model") or s["model"]).strip().lower()
-    memory = str(body.get("memory") or s.get("memory") or "4G").strip().upper()
+    # bigger models need a bigger cap: the 4B ones are ~3.4 GB before any context
+    big = re.search(r":(?:e?4b|[4-9][.\d]*b)\b", model)
+    memory = str(body.get("memory") or s.get("memory") or ("6G" if big else "4G")).strip().upper()
     if not remove and not AI_MODEL_RE.match(model):
         abort(400, "That doesn't look like an Ollama model name (e.g. qwen3.5:2b)")
+    size = re.search(r":e?(\d+(?:\.\d+)?)b\b", model)
+    if not remove and size and float(size.group(1)) >= 6:
+        abort(400, f"{model} is too big for a Pi: it needs more memory than the websites can spare. qwen3.5:4b is the largest that fits.")
     if not re.match(r"^\d+[MG]$", memory):
         abort(400, "Memory limit should look like 4G")
     cmd, stdin = script_cmd(cfg, pi, "ai-setup.sh", ["remove"] if remove else [model, memory])
@@ -1338,6 +1346,146 @@ def ai_explain():
         text = "(no output)"
     audit(what)
     return stream_answer(cfg, ai.EXPLAIN_SYSTEM, f"{head}\n\nOutput:\n{text}", what)
+
+
+# ------------------------------------------------------------------ fix it (see fixes.py)
+
+@app.post("/api/fix/diagnose")
+def fix_diagnose():
+    """Look into one problem and suggest a fix. Server-sent events: `step` while it works, then `result`
+    (or `error`). Nothing is changed on any Pi here; /api/fix/apply does that, after you approve."""
+    cfg = load_config()
+    p = fixes.parse_id((request.get_json(force=True) or {}).get("problem"), cfg)
+    if not p:
+        abort(400, "Unknown problem")
+    live = next((x for x in fixes.problems(cfg, STATUS) if x["id"] == p["id"]), None)
+    p = {**p, **(live or {})}
+    pi = find_pi(cfg, p["pi"])
+    q = queue.Queue()
+
+    def work():
+        try:
+            if p["kind"] == "reboot":
+                ev = {}
+            else:
+                q.put(("step", {"text": f"Looking on {pi['name']}"}))
+                target = fixes.api_port(cfg) if p["kind"] == "api" else (p["target"] or "")
+                ev = run_py(cfg, pi, "fixcheck.py", [p["kind"], target] if target else [p["kind"]], sudo=True, timeout=60)
+            info = None
+            if p["kind"] == "site":
+                try:
+                    info = run_py(cfg, pi, "site.py", [p["target"]], sudo=True, timeout=45)
+                except RemoteError:
+                    pass
+            found = fixes.candidates(cfg, p, ev, info)
+            pick, why, ai_error = None, "", None
+            if ai.status(cfg).get("installed"):
+                q.put(("step", {"text": "Asking the AI which fix fits"}))
+                try:
+                    pick, why = fixes.choose(cfg, p, ev, found)
+                except ai.AIError as e:
+                    ai_error = str(e)
+            else:
+                ai_error = "The AI isn't set up, so this is the dashboard's own guess."
+            if ai_error and found:
+                pick = found[0]["id"]                  # rules put the likeliest fix first
+            sid = fixes.remember(p, found)
+            q.put(("result", {"id": sid, "problem": {k: p.get(k) for k in ("id", "kind", "title", "detail")},
+                              "pick": pick, "why": why, "ai_error": ai_error, "fixes": [fixes.public(f) for f in found],
+                              "evidence": fixes.evidence_text(p, ev) if ev else None, "model": ai.settings(cfg)["model"]}))
+        except RemoteError as e:
+            q.put(("error", {"error": str(e)}))
+        except Exception as e:
+            q.put(("error", {"error": f"{type(e).__name__}: {e}"}))
+
+    def gen():
+        threading.Thread(target=work, daemon=True).start()
+        while True:
+            try:
+                kind, val = q.get(timeout=15)
+            except queue.Empty:
+                yield ": still working\n\n"
+                continue
+            yield sse(kind, val)
+            if kind != "step":
+                return
+
+    audit(f"look into: {p['title']}")
+    return Response(gen(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/fix/apply")
+def fix_apply():
+    """Run a fix that /api/fix/diagnose suggested. The page sends only the suggestion id and which fix;
+    the commands come from what the dashboard stored, never from the page."""
+    body = request.get_json(force=True) or {}
+    sug = fixes.SUGGESTIONS.get(str(body.get("id")))
+    if not sug:
+        abort(410, "That suggestion is too old. Look into the problem again.")
+    fix = next((f for f in sug["fixes"] if f["id"] == body.get("fix")), None)
+    if not fix:
+        abort(400, "Pick one of the suggested fixes")
+    fixes.SUGGESTIONS.pop(str(body.get("id")), None)        # one use
+    cfg = load_config()
+    p = sug["problem"]
+    pi = find_pi(cfg, p["pi"])
+
+    def run(job):
+        job.log(f"Problem: {p['title']}")
+        job.log(f"Fix: {fix['title']}")
+        for st in fix["steps"]:
+            spi = find_pi(cfg, st["pi"])
+            job.log(f"==> {st['show']}")
+            cmd, stdin = script_cmd(cfg, spi, st["script"], st["args"]) if st["script"] else shell_cmd(cfg, spi, st["shell"])
+            rc = job.run(cmd, stdin, timeout=900)
+            if rc != 0 and fix["id"] != "reboot":      # a reboot drops the SSH connection on purpose
+                job.log("  ✗ That step failed, so the rest was skipped.")
+                return rc
+        ok, msg = verify_fix(cfg, fix.get("verify") or {}, job)
+        job.log(("  ✓ Fixed: " if ok else "  ✗ Not fixed yet: ") + msg)
+        return 0 if ok else 3
+
+    return jsonify(start_job(f"Fix: {fix['title']}", pi["name"], run, p["pi"]).summary())
+
+
+def verify_fix(cfg, v, job):
+    """Is the problem gone? Returns (ok, what it saw)."""
+    job.log("==> Checking")
+    time.sleep(3)
+    if "service" in v:
+        pi = find_pi(cfg, v["pi"])
+        unit = v["service"]
+        try:
+            out = subprocess.run(ssh_base(cfg, pi) + [f"systemctl is-active {shlex.quote(unit)}"], capture_output=True,
+                                 timeout=20, **POPEN_FLAGS).stdout.decode().strip()
+        except subprocess.TimeoutExpired:
+            out = "no answer"
+        return out == "active", f"{unit} is {out or 'unknown'}"
+    if "site" in v:
+        r = http_check(f"https://{v['site']}/")
+        if not r["code"]:
+            r = http_check(f"http://{v['site']}/")
+        ok = (r["code"] or 0) in range(200, 400)
+        return ok, f"{v['site']} answers {r['code']}" if r["code"] else f"{v['site']} still doesn't answer ({r['error']})"
+    if "cert" in v:
+        c = cert_days(v["cert"])
+        return (c["days"] or 0) >= 21, f"the certificate is valid for {c['days']} more days" if c["days"] is not None else c["error"]
+    if "disk" in v:
+        st = pi_status(cfg, find_pi(cfg, v["disk"]))
+        pct = st.get("disk_used_pct")
+        return pct is not None and pct < 85, f"the disk is {pct}% full"
+    if "back" in v:
+        pi = find_pi(cfg, v["back"])
+        for _ in range(24):                            # up to 2 minutes
+            time.sleep(5)
+            if pi_status(cfg, pi).get("online"):
+                return True, f"{pi['name']} is back up"
+        return False, f"{pi['name']} hasn't come back after 2 minutes"
+    if "api" in v:
+        r = http_check(cfg["api"]["url"])
+        ok = (r["code"] or 0) and r["code"] < 400
+        return bool(ok), f"the API answers {r['code']}" if r["code"] else f"the API still doesn't answer ({r['error']})"
+    return True, "done"
 
 
 # ------------------------------------------------------------------ morning summary
@@ -1547,7 +1695,8 @@ _print_lock = threading.Lock()
 
 
 def receipt_text(rec, width=32):
-    """The summary laid out for a receipt printer: `width` characters a line, lists with a hanging indent."""
+    """The summary laid out for a receipt printer: `width` characters a line, lists with a hanging indent.
+    Just the summary; the facts behind it are only printed when the AI couldn't write one."""
     import textwrap
     width = max(24, min(int(width or 32), 64))
     made = dt.datetime.fromtimestamp(rec.get("created") or time.time())
@@ -1561,8 +1710,8 @@ def receipt_text(rec, width=32):
             lines += textwrap.wrap(para[2:], width, initial_indent="- ", subsequent_indent="  ") or [""]
         else:
             lines += textwrap.wrap(para, width) or [""]
-    groups = [("NEEDS ATTENTION", rec.get("attention")), ("FINE", rec.get("fine"))] if "attention" in rec \
-        else [("FACTS", rec.get("facts"))]
+    groups = [] if rec.get("text") else \
+        [("NEEDS ATTENTION", rec.get("attention")), ("FINE", rec.get("fine"))] if "attention" in rec else [("FACTS", rec.get("facts"))]
     for name, items in groups:
         if items:
             lines += ["", name]

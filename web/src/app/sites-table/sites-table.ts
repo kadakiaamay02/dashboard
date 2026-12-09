@@ -4,6 +4,7 @@ import { Api } from '../api.service';
 import { Jobs } from '../jobs.service';
 import { Site, SiteStatus } from '../models';
 import { Toast } from '../toast.service';
+import { Dialog } from '../dialog/dialog.service';
 
 interface Row {
   site: Site;
@@ -24,6 +25,7 @@ export class SitesTable {
   private api = inject(Api);
   private jobs = inject(Jobs);
   private toast = inject(Toast);
+  private dialog = inject(Dialog);
   readonly menuFor = signal<string | null>(null);
 
   readonly rows = computed<Row[]>(() => {
@@ -63,19 +65,24 @@ export class SitesTable {
     try { this.jobs.watch(await p); this.api.load(); } catch (e) { this.toast.show(e); }
   }
 
-  deploy(d: string) {
-    if (confirm(`Deploy ${d}?\n\nPulls the latest code, builds it and publishes it.`)) this.run(this.api.deploySite(d));
+  async deploy(d: string) {
+    if (await this.dialog.confirm({ title: `Deploy ${d}?`, body: 'Pulls the latest code, builds it and publishes it.', ok: 'Deploy' }))
+      this.run(this.api.deploySite(d));
   }
-  https(d: string) {
-    if (confirm(`Request a Let's Encrypt certificate for ${d}?\n\nDNS must already point at your Pi.`)) this.run(this.api.getHttps(d));
+  async https(d: string) {
+    if (await this.dialog.confirm({ title: `Get an HTTPS certificate for ${d}?`, ok: 'Get certificate',
+      body: 'Asks Let’s Encrypt for a free certificate.', warn: 'The domain’s DNS must already point at your Pi.' }))
+      this.run(this.api.getHttps(d));
   }
-  deployApi(piId: string) {
+  async deployApi(piId: string) {
     const pi = this.api.state()?.config.pis.find((p) => p.id === piId);
-    if (pi && confirm(`Deploy on ${pi.name}?\n\n$ ${pi.deploy}`)) this.run(this.api.deployPi(piId));
+    if (pi && await this.dialog.confirm({ title: `Deploy on ${pi.name}?`, body: 'Runs this on the Pi:', code: `$ ${pi.deploy}`, ok: 'Deploy' }))
+      this.run(this.api.deployPi(piId));
   }
   async remove(d: string) {
     this.menuFor.set(null);
-    if (!confirm(`Remove ${d} from the dashboard?\n\nThis only stops tracking it here. Nothing on the Pi is changed.`)) return;
+    if (!(await this.dialog.confirm({ title: `Remove ${d} from the dashboard?`, ok: 'Remove',
+      body: 'This only stops tracking it here. Nothing on the Pi is changed.' }))) return;
     try { await this.api.removeSite(d); await this.api.load(); } catch (e) { this.toast.show(e); }
   }
 

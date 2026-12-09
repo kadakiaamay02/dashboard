@@ -2,10 +2,12 @@ import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { SwUpdate } from '@angular/service-worker';
 import { Toast } from './toast.service';
+import { AppDialog } from './dialog/dialog';
+import { FixDialog } from './fix/fix-dialog';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet],
+  imports: [RouterOutlet, AppDialog, FixDialog],
   templateUrl: './app.html',
 })
 export class App {

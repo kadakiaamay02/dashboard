@@ -59,6 +59,8 @@ MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
 echo "  RAM ${MEM_MB} MB, ${FREE_GB} GB free on disk"
 [ "$MEM_MB" -ge 3500 ] || die "This Pi has under 4 GB of RAM; a model would push the websites out of memory."
+CAP_MB=$(( ${MEM_MAX%[MG]} * $([[ "$MEM_MAX" == *G ]] && echo 1024 || echo 1) ))
+[ "$CAP_MB" -le $(( MEM_MB - 2048 )) ] || die "A ${MEM_MAX} cap leaves under 2 GB for everything else on this ${MEM_MB} MB Pi. Pick a smaller model."
 [ "$FREE_GB" -ge 6 ] || die "Less than 6 GB free on disk. Free some space first (the model alone is a few GB)."
 [ "$MEM_MB" -ge 7000 ] || warn "Only ${MEM_MB} MB of RAM: stick to the smallest models (qwen3.5:0.8b)."
 
