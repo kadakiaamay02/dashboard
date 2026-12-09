@@ -1356,17 +1356,17 @@ def times(n):
 
 
 def nfc_facts(nfc):
-    """The NFC alarm's last 24 hours, from its own activity log, in a few plain lines."""
+    """The NFC alarm's last 24 hours, from its own activity log: (needs attention, fine)."""
     events = nfc.get("events") or []
     if not events:
-        return ["Alarm: no activity logged in the last 24 hours."]
+        return [], ["Alarm: no activity logged in the last 24 hours."]
     by = collections.defaultdict(list)
     for e in events:
         by[e.get("kind")].append(e)
-    out = []
+    out, bad = [], []
     if by["intrusion"]:
         last = by["intrusion"][-1]
-        out.append(f"ALARM INTRUSION alerts: {len(by['intrusion'])} (last at {_hm(last['ts'])}"
+        bad.append(f"ALARM INTRUSION alerts: {len(by['intrusion'])} (last at {_hm(last['ts'])}"
                    + (f", {last.get('who')}" if last.get("who") else "") + ")")
     arms = [e for e in events if e.get("kind") in ("armed", "disarmed")]
     if arms:
@@ -1376,16 +1376,16 @@ def nfc_facts(nfc):
                    f"last change: {last['kind']} at {_hm(last['ts'])}{who}")
     if by["denied"]:
         n = len(by["denied"])
-        out.append(f"Alarm: {n} tap{'' if n == 1 else 's'} from unknown tags refused (last at {_hm(by['denied'][-1]['ts'])})")
+        bad.append(f"Alarm: {n} tap{'' if n == 1 else 's'} from unknown tags refused (last at {_hm(by['denied'][-1]['ts'])})")
     if by["error"]:
         last = by["error"][-1]
-        out.append(f"Alarm reader errors: {len(by['error'])} (last: {last.get('detail') or 'unknown'} at {_hm(last['ts'])})")
+        bad.append(f"Alarm reader errors: {len(by['error'])} (last: {last.get('detail') or 'unknown'} at {_hm(last['ts'])})")
     if by["door"]:
         doors = collections.Counter(e.get("who") or "a door" for e in by["door"])
         out.append("Door alerts from the alarm: " + ", ".join(f"{d} ×{n}" for d, n in doors.most_common(3)))
     if by["webhook"]:
         out.append(f"Alarm: {len(by['webhook'])} tag actions ran")
-    return out
+    return bad, out
 
 
 def recent_job_facts(hours=24):
@@ -1405,10 +1405,10 @@ def recent_job_facts(hours=24):
             title = re.sub(r"^\$ (.*?)\s+\[.*$", r"\1", lines[0])
             failed.append(title)
     if not runs:
-        return []
+        return [], []
     if not failed:
-        return [f"Dashboard: {runs} deploys/actions ran, all succeeded"]
-    return [f"Dashboard: {len(failed)} of {runs} actions FAILED: " + "; ".join(dict.fromkeys(failed))[:300]]
+        return [], [f"Dashboard: {runs} deploys/actions ran, all succeeded"]
+    return [f"Dashboard: {len(failed)} of {runs} actions FAILED: " + "; ".join(dict.fromkeys(failed))[:300]], []
 
 
 def build_digest_facts(cfg):
@@ -1417,7 +1417,7 @@ def build_digest_facts(cfg):
     with cf.ThreadPoolExecutor(max_workers=6) as ex:
         remote = {pid: ex.submit(run_py, cfg, pi, "digest.py", [24], False, 90)
                   for pid, pi in pis.items() if (STATUS["pis"].get(pid) or {}).get("online")}
-    alarm = []
+    alarm_bad, alarm_ok = [], []
     for pid, pi in pis.items():
         st = STATUS["pis"].get(pid) or {}
         name = pi["name"]
@@ -1450,7 +1450,7 @@ def build_digest_facts(cfg):
             (problems if errs["count"] >= 20 else fine).append(
                 f"{name}: {errs['count']} errors in its system log in 24h. Most common: {top}")
         if "nfc" in r:
-            alarm = nfc_facts(r["nfc"])
+            alarm_bad, alarm_ok = nfc_facts(r["nfc"])
         notes = [n for n in notes if n]
         if notes:
             problems.append(f"{name}: " + "; ".join(notes))
@@ -1473,13 +1473,14 @@ def build_digest_facts(cfg):
             problems.append(f"HTTPS certificate for {d} expires in {days} days")
         elif days is None and st.get("up"):
             problems.append(f"{d} has no valid HTTPS certificate")
-    if cfg["sites"]:
-        fine.append(f"{up} of {len(cfg['sites'])} websites are up")
+    if cfg["sites"] and up == len(cfg["sites"]):          # any that are down are already listed above
+        fine.append(f"All {up} websites are up")
     api = STATUS.get("api")
     if cfg.get("api", {}).get("url") and api is not None:
         (fine if (api.get("code") or 0) and api["code"] < 400 else problems).append(
             f"{cfg['api'].get('name', 'API')}: " + (f"answering in {api.get('ms')} ms" if api.get("code") else f"DOWN ({api.get('error')})"))
-    return problems + alarm + recent_job_facts() + fine
+    jobs_bad, jobs_ok = recent_job_facts()
+    return problems + alarm_bad + jobs_bad, alarm_ok + jobs_ok + fine
 
 
 def latest_digest():
@@ -1499,14 +1500,17 @@ def write_digest(scheduled=False):
         cfg = load_config()
         s = ai.settings(cfg)
         _digest_state.update(step="Collecting facts from your Pis", error=None)
-        facts = build_digest_facts(cfg)
+        attention, fine = build_digest_facts(cfg)
         today = dt.date.today().isoformat()
-        rec = {"date": today, "created": time.time(), "facts": facts, "text": None, "model": s["model"],
-               "scheduled": scheduled}
+        rec = {"date": today, "created": time.time(), "facts": attention + fine, "attention": attention, "fine": fine,
+               "text": None, "model": s["model"], "scheduled": scheduled}
         _digest_state["step"] = "Writing the summary"
+        # The dashboard sorts the facts; the model only words them. Small models muddle the sorting.
+        prompt = ("Needs attention:\n" + ("\n".join(f"- {f}" for f in attention) or "- nothing") +
+                  "\n\nFine:\n" + "\n".join(f"- {f}" for f in fine))
         try:
-            rec["text"] = ai.generate(cfg, ai.DIGEST_SYSTEM, "Facts:\n" + "\n".join(f"- {f}" for f in facts),
-                                      max_tokens=280, what="the morning summary", wait=300)
+            rec["text"] = ai.digest_text(ai.generate(cfg, ai.DIGEST_SYSTEM, prompt, max_tokens=260,
+                                                     what="the morning summary", wait=300), bool(attention))
         except ai.AIError as e:
             rec["ai_error"] = str(e)
         DIGEST_DIR.mkdir(parents=True, exist_ok=True)
@@ -1526,8 +1530,9 @@ def write_digest(scheduled=False):
 
 
 def email_digest(to, rec):
-    body = (rec.get("text") or "(The AI couldn't write a summary: " + rec.get("ai_error", "?") + ")") \
-        + "\n\nThe facts it was given:\n" + "\n".join(f"- {f}" for f in rec["facts"]) + "\n"
+    groups = [("Needs attention", rec.get("attention")), ("Fine", rec.get("fine"))] if "attention" in rec else [("Facts", rec["facts"])]
+    body = (rec.get("text") or "(The AI couldn't write a summary: " + rec.get("ai_error", "?") + ")") + "\n" \
+        + "".join(f"\n{name}:\n" + "\n".join(f"- {f}" for f in items) + "\n" for name, items in groups if items)
     try:
         subprocess.run(["mail", "-s", f"Laezy Dashboard · {rec['date']}", to], input=body.encode(),
                        timeout=30, check=True, capture_output=True)

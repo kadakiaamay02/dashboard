@@ -162,11 +162,30 @@ EXPLAIN_SYSTEM = (
 )
 
 DIGEST_SYSTEM = (
-    "You write a short morning summary of someone's Raspberry Pis, websites and home alarm. You are given facts "
-    "as a list. Write 3 to 6 short bullet points starting with '- ': problems first, then anything worth doing "
-    "today, then one line saying what is fine. Only use the facts given, keep every number exactly as given, "
-    "and don't add advice that isn't backed by a fact. If everything is fine, say so in one bullet."
+    "You write a short morning summary of someone's Raspberry Pis, websites and home alarm. The facts come in two "
+    "groups, Needs attention and Fine. Reply with 2 to 5 lines, each starting with '- '. First, one line per item that "
+    "needs attention, most serious first, under 20 words each: say which Pi or site, what is wrong, and what to do if "
+    "the fact makes that clear. Then one last line starting with '- Fine:' listing the healthy things in a few words. "
+    "Use only the facts. Copy names, numbers and times exactly as written; don't reword who did something. "
+    "Leave out routine counts. If Needs attention is 'nothing', write just the Fine line."
 )
+
+_ALL_FINE = re.compile(r"^\W*(everything|all)( else)? (is|looks|seems) (fine|good|ok|okay|normal|healthy)\W*$", re.I)
+
+
+def digest_text(text, has_problems):
+    """Tidy the model's summary: bullets only, and never 'everything is fine' when something isn't."""
+    lines = []
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        body = re.sub(r"^[-*•\d.)\s]+", "", ln).strip()
+        if has_problems and _ALL_FINE.match(body):
+            continue
+        lines.append("- " + body)
+    return "\n".join(lines[:6])
+
 
 VISITORS_SYSTEM = (
     "You summarise a website's visitor statistics for its owner. You are given the numbers. Write 2 to 4 short "

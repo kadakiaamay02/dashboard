@@ -20,12 +20,32 @@ warn() { echo "  ! $*"; WARNINGS+=("$*"); }
 die()  { echo "  ✗ $*"; exit 1; }
 WARNINGS=()
 
+# Long steps write to a log; this shows a line every 20 s so they don't look stuck.
+#   logged <log file> <command...>   (returns the command's exit code)
+logged() {
+  local log="$1"; shift
+  "$@" >> "$log" 2>&1 &
+  local pid=$! secs=0
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 2; secs=$((secs + 2))
+    if [ $((secs % 20)) -eq 0 ]; then
+      printf '    … %3ds  %s\n' "$secs" "$(tail -n 1 "$log" 2>/dev/null | tr -d '\r' | cut -c1-90)"
+    fi
+  done
+  wait "$pid"
+}
+
 CHECK_ONLY=0
 if [ "${1:-}" = "--check" ]; then CHECK_ONLY=1; shift; fi
 TAR="${1:-}"
 [ -n "$TAR" ] && [ -f "$TAR" ] || die "Give the backup file: bash restore.sh ~/webpi-backup-....tar"
 [ "$(id -u)" -ne 0 ] || die "Run as your normal user (not sudo); the script uses sudo itself."
-sudo -n true 2>/dev/null || die "This user needs passwordless sudo (Raspberry Pi Imager sets that up)."
+if ! sudo -n true 2>/dev/null; then
+  echo "  ✗ This user needs passwordless sudo, like on the old Pi (newer Raspberry Pi OS asks for a password). Turn it on with:"
+  echo "    echo \"$(id -un) ALL=(ALL) NOPASSWD: ALL\" > /tmp/nopasswd && sudo visudo -cf /tmp/nopasswd && sudo install -m 440 /tmp/nopasswd /etc/sudoers.d/010_$(id -un)-nopasswd"
+  echo "  then run this script again."
+  exit 1
+fi
 
 ME="$(id -un)"
 WORK="$HOME/pi-migration/restore"
@@ -94,20 +114,22 @@ NEW_CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
 [ "$NEW_CODENAME" = "$OLD_CODENAME" ] || warn "The old Pi ran Debian $OLD_CODENAME, this one runs $NEW_CODENAME. Most things carry over; the script skips packages that were renamed and tells you."
 curl -fsI -m 10 https://github.com >/dev/null 2>&1 || die "No internet connection (needed for packages, nvm and Python packages)."
 if [ "$(hostname)" != "$OLD_HOST" ]; then
+  # /etc/hosts first, so sudo can still look the new name up
+  if grep -q '^127\.0\.1\.1' /etc/hosts; then sudo -n sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$OLD_HOST/" /etc/hosts
+  else echo "127.0.1.1	$OLD_HOST" | sudo -n tee -a /etc/hosts >/dev/null; fi
   sudo -n hostnamectl set-hostname "$OLD_HOST"
-  sudo -n sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$OLD_HOST/" /etc/hosts
   ok "Hostname set to $OLD_HOST, like before"
 fi
 
 # ------------------------------------------------------------------ 1. programs
-step "Installing the programs the old Pi had (10-30 minutes)"
+step "Installing the programs the old Pi had (10-30 minutes; full output: $WORK/apt.log)"
 sudo -n apt-get update -qq || die "apt-get update failed. Check the internet connection and try again."
-grep -vE ':armhf$|^raspberrypi-kernel|^linux-(image|headers)|^firmware-|^libraspberrypi|armhf' "$INV/packages-manual.txt" | sort -u > "$WORK/wanted.txt"
+grep -vE ':armhf$|^raspberrypi-kernel|^linux-(image|headers)|^firmware-|^libraspberrypi|armhf|^raspi-copies-and-fills$' "$INV/packages-manual.txt" | sort -u > "$WORK/wanted.txt"
 apt-cache pkgnames 2>/dev/null | sort -u > "$WORK/available.txt"
 comm -12 "$WORK/wanted.txt" "$WORK/available.txt" > "$WORK/install.txt"
 comm -23 "$WORK/wanted.txt" "$WORK/available.txt" > "$WORK/unavailable.txt"
 APT=(sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=600)
-if xargs -a "$WORK/install.txt" "${APT[@]}" > "$WORK/apt.log" 2>&1; then
+if logged "$WORK/apt.log" xargs -a "$WORK/install.txt" "${APT[@]}"; then
   ok "$(wc -l < "$WORK/install.txt") packages in place"
 else
   warn "Installing them all at once failed; trying one by one (slower)"
@@ -121,6 +143,10 @@ while read -r g; do
   getent group "$g" >/dev/null && ! id -nG | grep -qw "$g" && sudo -n usermod -aG "$g" "$ME"
 done < <(tr ' ' '\n' < "$INV/groups.txt")
 ok "Group memberships restored ($(paste -sd' ' "$INV/groups.txt"))"
+if grep -qs '^/usr/lib/arm-linux-gnueabihf/' /etc/ld.so.preload; then
+  sudo -n sed -i 's|^/usr/lib/arm-linux-gnueabihf/|#&|' /etc/ld.so.preload
+  ok "Turned off a 32-bit library in /etc/ld.so.preload (it only printed warnings on 64-bit)"
+fi
 
 # ------------------------------------------------------------------ 2. files
 step "Unpacking the backup"
@@ -138,6 +164,13 @@ put_dir() {   # put_dir /etc/apache2  -> make it exactly like the old one
 
 step "Web server, certificates and websites"
 for s in apache2 nginx; do sudo -n systemctl stop "$s" 2>/dev/null || true; done
+# Installing a web server starts it at boot. One the old Pi had installed but not running would grab
+# ports 80/443 first and keep the real one from starting, so keep those off, like before.
+for s in apache2 nginx; do
+  if ! grep -qw "$s" "$INV/webserver.txt" && systemctl list-unit-files "$s.service" >/dev/null 2>&1; then
+    sudo -n systemctl disable "$s" >/dev/null 2>&1 && ok "$s is installed but stays off, like on the old Pi"
+  fi
+done
 if command -v apache2ctl >/dev/null; then
   put_dir /etc/apache2
   # a module whose package doesn't exist any more (e.g. a PHP version) would stop Apache from starting
@@ -203,6 +236,23 @@ for f in "$STAGE"/etc/apt/sources.list.d/*; do
   [ -f "$f" ] && [ ! -e "/etc/apt/sources.list.d/$(basename "$f")" ] && warn "The old Pi had the package source $(basename "$f") (not added; Node comes from nvm below)"
 done
 
+step "Apps with their own installers"
+# Pi-hole and Tailscale don't come from Raspberry Pi OS: put their settings back, then their installers pick them up.
+if has /etc/pihole; then
+  sudo -n rsync -a "$STAGE/etc/pihole/" /etc/pihole/
+  has /etc/dnsmasq.d && sudo -n rsync -a "$STAGE/etc/dnsmasq.d/" /etc/dnsmasq.d/
+  if command -v pihole >/dev/null; then ok "Pi-hole settings"
+  else warn "Pi-hole's settings are back in /etc/pihole. Install it with them: curl -sSL https://install.pi-hole.net -o /tmp/ph.sh && sudo bash /tmp/ph.sh --unattended"; fi
+fi
+if has /var/lib/tailscale; then
+  command -v tailscaled >/dev/null && sudo -n systemctl stop tailscaled 2>/dev/null || true
+  sudo -n rsync -a "$STAGE/var/lib/tailscale/" /var/lib/tailscale/
+  if command -v tailscaled >/dev/null; then sudo -n systemctl start tailscaled 2>/dev/null || true; ok "Tailscale (same machine, no new sign-in)"
+  else warn "Tailscale's state is back in /var/lib/tailscale. Install it and it rejoins as the same machine: curl -fsSL https://tailscale.com/install.sh | sh"; fi
+fi
+for f in /etc/webhook.conf /etc/default/webhook; do has "$f" && sudo -n cp -a "$STAGE$f" "$f" && ok "$f"; done
+has /etc/webhook && sudo -n rsync -a "$STAGE/etc/webhook/" /etc/webhook/ && ok "/etc/webhook"
+
 step "Your home folder"
 sudo -n rsync -a "$STAGE$OLD_HOME/" "$HOME/"
 sudo -n chown -R "$ME:$(id -gn)" "$HOME"
@@ -242,10 +292,11 @@ if grep -q '^nvm=yes' "$INV/node.env"; then
   # shellcheck disable=SC1091
   set +u; . "$NVM_DIR/nvm.sh"; set -u
   for v in $(sed -n 's/^nvm_versions=//p' "$INV/node.env"); do
-    set +u; nvm install "$v" >/dev/null 2>&1 && ok "Node $v" || warn "Couldn't install Node $v with nvm"; set -u
+    set +u; logged "$WORK/node.log" nvm install "$v" && ok "Node $v" || warn "Couldn't install Node $v with nvm (see $WORK/node.log)"; set -u
   done
   def="$(sed -n 's/^nvm_default=//p' "$INV/node.env")"
   [ -z "$def" ] || { set +u; nvm alias default "$def" >/dev/null; set -u; }
+  set +u; nvm use default >/dev/null 2>&1 || true; set -u     # the installs ran in the background: switch this shell over
   grep -q 'NVM_DIR' "$HOME/.bashrc" 2>/dev/null || printf '\nexport NVM_DIR="$HOME/.nvm"\n[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"\n' >> "$HOME/.bashrc"
 elif grep -q '^node=' "$INV/node.env"; then
   command -v node >/dev/null || "${APT[@]}" nodejs npm >> "$WORK/apt.log" 2>&1 || true
@@ -265,12 +316,14 @@ while IFS=$'\t' read -r v idx ver sysp; do
   args=(); [ "$sysp" = "true" ] && args=(--system-site-packages)
   [ -x "$v/bin/python" ] && "$v/bin/python" -c 'import sys' 2>/dev/null || { "${SUDO[@]}" rm -rf "$v"; "${SUDO[@]}" python3 -m venv "${args[@]}" "$v"; }
   "${SUDO[@]}" "$v/bin/pip" install -q --disable-pip-version-check --upgrade pip >/dev/null 2>&1 || true
-  if [ ! -s "$req" ] || "${SUDO[@]}" "$v/bin/pip" install -q --disable-pip-version-check -r "$req" > "$WORK/pip-$idx.log" 2>&1; then
+  echo "  ${v/#$HOME/\~}: installing $(grep -c . "$req" 2>/dev/null || true) packages"
+  : > "$WORK/pip-$idx.log"
+  if [ ! -s "$req" ] || logged "$WORK/pip-$idx.log" "${SUDO[@]}" "$v/bin/pip" install --disable-pip-version-check --progress-bar off -r "$req"; then
     ok "${v/#$HOME/\~} ($(grep -c . "$req" 2>/dev/null || true) packages, was Python $ver, now $("$v/bin/python" -V 2>&1 | awk '{print $2}'))"
   else
     # exact versions can be missing for 64-bit / a newer Python: install the same packages, newest that fit
     sed -E 's/[=<>~!]=.*$//; s/ @ .*$//' "$req" | grep -v '^-e ' > "$WORK/req-$idx-loose.txt"
-    if "${SUDO[@]}" "$v/bin/pip" install -q --disable-pip-version-check -r "$WORK/req-$idx-loose.txt" >> "$WORK/pip-$idx.log" 2>&1; then
+    if logged "$WORK/pip-$idx.log" "${SUDO[@]}" "$v/bin/pip" install --disable-pip-version-check --progress-bar off -r "$WORK/req-$idx-loose.txt"; then
       warn "${v/#$HOME/\~}: some exact versions weren't available, installed the nearest ones (old list: $req)"
     else
       warn "${v/#$HOME/\~}: some packages didn't install (see $WORK/pip-$idx.log)"

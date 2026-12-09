@@ -178,6 +178,7 @@ export interface AiStatus {
 export interface Digest {
   date: string; created: number; facts: string[]; text: string | null; model: string;
   ai_error?: string; scheduled?: boolean;
+  attention?: string[]; fine?: string[];   // the facts, sorted by the dashboard (newer summaries)
 }
 
 export interface VisitorStats {

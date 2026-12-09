@@ -36,7 +36,16 @@
             <p class="note warn">The AI couldn’t write it ({{ d.ai_error }}). Here are the facts it collected:</p>
           }
           @if (showFacts() || !d.text) {
-            <ul class="facts">@for (f of d.facts; track $index) { <li>{{ f }}</li> }</ul>
+            @if (d.attention) {
+              @if (d.attention.length) {
+                <div class="facts-h bad-h">Needs attention · {{ d.attention.length }}</div>
+                <ul class="facts attention">@for (f of d.attention; track $index) { <li>{{ f }}</li> }</ul>
+              }
+              <div class="facts-h">Fine</div>
+              <ul class="facts">@for (f of d.fine ?? []; track $index) { <li>{{ f }}</li> }</ul>
+            } @else {
+              <ul class="facts">@for (f of d.facts; track $index) { <li>{{ f }}</li> }</ul>
+            }
           }
         } @else if (!writing()) {
           <p class="note">Your first summary is written at {{ hourLabel() ?? '7:00 AM' }}: Pis, websites, failed deploys and the alarm’s night.</p>

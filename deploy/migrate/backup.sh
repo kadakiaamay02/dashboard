@@ -191,7 +191,8 @@ step "Packing the files (this takes a few minutes)"
 PATHS=()
 for p in /etc/apache2 /etc/nginx /etc/letsencrypt /var/www /etc/systemd/system /etc/sudoers.d /etc/udev/rules.d \
          /etc/cron.d /var/spool/cron/crontabs /etc/msmtprc /etc/aliases /etc/mail.rc /etc/hosts /etc/hostname \
-         /etc/ufw /etc/fstab /etc/logrotate.d /etc/apt/sources.list.d /etc/environment /etc/ssh /root "$HOME"; do
+         /etc/ufw /etc/fstab /etc/logrotate.d /etc/apt/sources.list.d /etc/environment /etc/ssh /root "$HOME" \
+         /etc/pihole /etc/dnsmasq.d /var/lib/tailscale /etc/webhook.conf /etc/webhook /etc/default/webhook; do   # apps with their own installers
   sudo -n test -e "$p" && PATHS+=("$p")
 done
 EXCLUDES+=(--exclude=node_modules --exclude=.npm --exclude="$HOME/.nvm" --exclude=.cache --exclude=.angular

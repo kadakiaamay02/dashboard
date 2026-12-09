@@ -447,3 +447,7 @@ button.link.faint { color: var(--faint); } button.link:hover { text-decoration: 
 .kv-row.wide { grid-column: 1 / -1; }
 .kv-row .k { width: 110px; }
 @media (max-width: 700px) { .fields { grid-template-columns: 1fr 1fr; } .field summary { font-size: 12.5px; } }
+.facts-h { margin: 10px 0 0; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
+.facts-h.bad-h { color: #ff8a8f; }
+.facts.attention { color: var(--text); }
+.facts.attention li::marker { color: var(--red); }
