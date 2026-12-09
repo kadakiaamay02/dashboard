@@ -48,14 +48,18 @@
             }
           }
         } @else if (!writing()) {
-          <p class="note">Your first summary is written at {{ hourLabel() ?? '7:00 AM' }}: Pis, websites, failed deploys and the alarm’s night.</p>
+          <p class="note">Your first summary is written at {{ hourLabel() ?? '7:00 AM' }}: Pis, websites, failed deploys and the alarm’s night.@if (st.print_hour != null) { It goes to the receipt printer at {{ printLabel() }}. }</p>
         }
         <div class="assist-foot">
           @if (digest(); as d) {
             @if (d.text) { <button class="link" (click)="showFacts.set(!showFacts())">{{ showFacts() ? 'Hide' : 'Show' }} the {{ d.facts.length }} facts it used</button> · }
             <span class="faint">written {{ ago(d.created) }}</span> ·
+            @if (paper(); as pp) { <span [class.faint]="!pp.bad" [class.red]="pp.bad" [title]="pp.title">{{ pp.text }}</span> · }
           }
           <button class="link" [disabled]="!!writing()" (click)="write()">Write a new one</button>
+          @if (digest()) {
+            · <button class="link" [disabled]="printing() || !!writing()" (click)="print()">{{ printing() ? 'Printing…' : 'Print' }}</button>
+          }
           <span class="spacer"></span>
           <button class="link faint" (click)="changeModel()">Change model</button> ·
           <button class="link faint" (click)="remove()">Remove</button>

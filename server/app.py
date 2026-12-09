@@ -1484,7 +1484,7 @@ def build_digest_facts(cfg):
 
 
 def latest_digest():
-    files = sorted(DIGEST_DIR.glob("*.json"))
+    files = sorted(DIGEST_DIR.glob("????-??-??.json"))
     if not files:
         return None
     try:
@@ -1517,7 +1517,7 @@ def write_digest(scheduled=False):
         tmp = DIGEST_DIR / f"{today}.tmp"
         tmp.write_text(json.dumps(rec, indent=1), encoding="utf-8")
         os.replace(tmp, DIGEST_DIR / f"{today}.json")
-        for old in sorted(DIGEST_DIR.glob("*.json"))[:-30]:
+        for old in sorted(DIGEST_DIR.glob("????-??-??.json"))[:-30]:
             old.unlink(missing_ok=True)
         if scheduled and s.get("digest_email"):
             email_digest(s["digest_email"], rec)
@@ -1540,24 +1540,138 @@ def email_digest(to, rec):
         print("digest email failed:", e, file=sys.stderr)
 
 
+# ------------------------------------------------------------------ the summary on paper
+
+PRINT_LOG = LOG_DIR / "digest-printed.json"   # the last print: {"date", "at", "ok", "error", "tries"}
+_print_lock = threading.Lock()
+
+
+def receipt_text(rec, width=32):
+    """The summary laid out for a receipt printer: `width` characters a line, lists with a hanging indent."""
+    import textwrap
+    width = max(24, min(int(width or 32), 64))
+    made = dt.datetime.fromtimestamp(rec.get("created") or time.time())
+    lines = [f"{made:%a} {made.day} {made:%b %Y}", ""]
+    text = rec.get("text") or "The AI couldn't write a summary today, so here are the facts."
+    for para in text.replace("**", "").splitlines():
+        para = para.strip()
+        if not para:
+            lines.append("")
+        elif para[:2] in ("- ", "* ", "• "):
+            lines += textwrap.wrap(para[2:], width, initial_indent="- ", subsequent_indent="  ") or [""]
+        else:
+            lines += textwrap.wrap(para, width) or [""]
+    groups = [("NEEDS ATTENTION", rec.get("attention")), ("FINE", rec.get("fine"))] if "attention" in rec \
+        else [("FACTS", rec.get("facts"))]
+    for name, items in groups:
+        if items:
+            lines += ["", name]
+            for f in items:
+                lines += textwrap.wrap(str(f), width, initial_indent="- ", subsequent_indent="  ")
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
+def print_digest(rec, why="scheduled"):
+    """Sends a summary to the receipt printer. Returns (ok, error) and remembers the attempt."""
+    s = ai.settings(load_config())
+    url = s.get("print_url")
+    if not url:
+        return False, "No printer set up (ai.print_url)"
+    with _print_lock:
+        body = json.dumps({"content": receipt_text(rec, s.get("print_width")), "title": "GOOD MORNING"}).encode()
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            # never through a proxy: the Unifi API runs on the same Pi
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=60) as r:
+                ok, err = 200 <= r.status < 300, None
+        except urllib.error.HTTPError as e:
+            try:
+                err = json.loads(e.read() or b"{}").get("error") or f"HTTP {e.code}"
+            except ValueError:
+                err = f"HTTP {e.code}"
+            ok = False
+        except (OSError, urllib.error.URLError) as e:
+            ok, err = False, f"Couldn't reach the printer API ({getattr(e, 'reason', e)})"
+        prev = last_print()
+        tries = (prev.get("tries", 0) + 1) if prev.get("date") == rec["date"] and not prev.get("ok") else 1
+        log = {"date": rec["date"], "at": time.time(), "ok": ok, "error": err, "tries": tries, "why": why}
+        try:
+            PRINT_LOG.parent.mkdir(parents=True, exist_ok=True)
+            PRINT_LOG.write_text(json.dumps(log), encoding="utf-8")
+        except OSError:
+            pass
+        if not ok:
+            print("digest print failed:", err, file=sys.stderr)
+        return ok, err
+
+
+def last_print():
+    try:
+        return json.loads(PRINT_LOG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def print_due(s, now):
+    """Print once a day at ai.print_hour. Only within 3 hours of it, so a restart in the evening doesn't print
+    a morning summary; a failed print is tried again every 10 minutes, up to 4 times."""
+    hour = s.get("print_hour")
+    if hour is None or hour is False or not s.get("print_url"):
+        return False
+    if not int(hour) <= now.hour < int(hour) + 3:
+        return False
+    p = last_print()
+    if p.get("date") != now.date().isoformat():
+        return True
+    if p.get("ok"):
+        return False
+    if p.get("why") != "scheduled":   # a print by hand failed earlier: still print at the hour
+        return True
+    return p.get("tries", 0) < 4 and time.time() - p.get("at", 0) >= 600
+
+
 def digest_scheduler():
-    """Writes the summary once a day, at ai.digest_hour (default 7 AM; null turns it off)."""
+    """Writes the summary once a day, at ai.digest_hour (default 7 AM; null turns it off), and prints it at
+    ai.print_hour (default 9 AM), writing it first if it isn't there yet."""
     while True:
         time.sleep(60)
         try:
             s = ai.settings(load_config())
-            hour = s.get("digest_hour")
-            if hour is None or hour is False or not STATUS.get("refreshed"):
+            if not STATUS.get("refreshed"):
                 continue
-            if dt.datetime.now().hour >= int(hour) and not (DIGEST_DIR / f"{dt.date.today().isoformat()}.json").exists():
+            now = dt.datetime.now()
+            today = DIGEST_DIR / f"{now.date().isoformat()}.json"
+            hour = s.get("digest_hour")
+            if hour is not None and hour is not False and now.hour >= int(hour) and not today.exists():
                 write_digest(scheduled=True)
+            if print_due(s, now):
+                if not today.exists():
+                    write_digest(scheduled=True)
+                rec = latest_digest()
+                if rec and rec.get("date") == now.date().isoformat():
+                    print_digest(rec)
         except Exception as e:
             print("digest scheduler:", e, file=sys.stderr)
 
 
 @app.get("/api/ai/digest")
 def get_digest():
-    return jsonify({"latest": latest_digest(), "writing": _digest_state["step"], "error": _digest_state["error"]})
+    return jsonify({"latest": latest_digest(), "writing": _digest_state["step"], "error": _digest_state["error"],
+                    "printed": last_print() or None})
+
+
+@app.post("/api/ai/digest/print")
+def reprint_digest():
+    rec = latest_digest()
+    if not rec:
+        abort(404, "There's no summary to print yet")
+    audit("print morning summary")
+    ok, err = print_digest(rec, why="by hand")
+    if not ok:
+        abort(502, err)
+    return jsonify({"printed": last_print()})
 
 
 @app.post("/api/ai/digest")

@@ -147,7 +147,7 @@ A small open-source model runs on the web Pi through [Ollama](https://ollama.com
 | --- | --- |
 | **Console** | When an action finishes, **✦ Explain** (or **✦ Summarise**) says what happened and what to try next. Long logs are trimmed to the lines that matter first. |
 | **Services** | **✦ Explain** on a failed service reads its recent log and says why it stopped. |
-| **Assistant card** | A summary written every morning at 7: problems first (Pis offline, failed services, sites down, certificates expiring, failed deploys), then the alarm's night from the NFC reader's activity log, then what's fine. **Show the facts it used** lists exactly what it was given. |
+| **Assistant card** | A summary written every morning at 7: problems first (Pis offline, failed services, sites down, certificates expiring, failed deploys), then the alarm's night from the NFC reader's activity log, then what's fine. **Show the facts it used** lists exactly what it was given. At 9 it also comes out of the receipt printer; **Print** sends it again. |
 | **Website pages** | **✦ Summarise visitors** counts the last 24 hours or 7 days from the access log: people, page views, bots, hacking probes, top pages, where visitors came from, missing pages. Then it writes a few sentences. IP addresses never leave the Pi. |
 | **LED matrix** | A short line about each plane, like “Off to Doha on a Dreamliner”, written by your API (see below). |
 
@@ -156,12 +156,15 @@ Answers take a while on a Pi: up to a minute for the first one while the model l
 **Settings** (optional, in `server/config.json`):
 
 ```json
-"ai": { "model": "qwen3.5:2b", "digest_hour": 7, "digest_email": "" }
+"ai": { "model": "qwen3.5:2b", "digest_hour": 7, "digest_email": "",
+        "print_hour": 9, "print_url": "http://127.0.0.1:5000/notes/print", "print_width": 32 }
 ```
 
 - `model`: any model from [ollama.com/library](https://ollama.com/library). **Change model** on the card downloads it and switches. `qwen3.5:0.8b` is fastest; `gemma4:e2b` writes better but needs more memory.
 - `digest_hour`: when the morning summary is written. `null` turns it off.
 - `digest_email`: also email it to this address, using the Pi's `mail` command like your deploy emails.
+- `print_hour`: when the summary goes to the receipt printer, through your API's `/notes/print` (it runs on the same Pi). If it's not written yet, it's written first. It prints once a day, only between `print_hour` and 3 hours later, so a restart in the evening doesn't print a morning summary. If the printer is off or out of paper, it tries again every 10 minutes, up to 4 times; the card shows **didn't print**, and hovering it shows why. `null` turns it off.
+- `print_width`: characters per line on the receipt. 32 fits 58 mm paper; use 48 for 80 mm paper.
 
 **Remove** on the card stops Ollama and deletes the models.
 

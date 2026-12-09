@@ -19,7 +19,8 @@ const signedIn: CanActivateFn = async () => {
 
 export const routes: Routes = [
   { path: '', component: Dashboard, canActivate: [signedIn], title: 'Laezy Dashboard' },
-  { path: 'login', component: Login, title: 'Sign in · Laezy Dashboard' },
+  { path: 'login', component: Login, title: 'Laezy Dashboard' },
+  { path: 'about', component: Login, title: 'Laezy Dashboard', data: { tour: true } },
   {
     path: 'pi/:id/services', canActivate: [signedIn], title: 'Services · Laezy Dashboard',
     loadComponent: () => import('./services-page/services-page').then((m) => m.ServicesPage),

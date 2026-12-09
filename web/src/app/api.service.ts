@@ -3,7 +3,7 @@ import { inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { catchError, throwError } from 'rxjs';
-import { AddSiteRequest, AiStatus, Digest, FileBackup, LogResult, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
+import { AddSiteRequest, AiStatus, Digest, PrintLog, FileBackup, LogResult, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
 
 /** Every request carries the header the server requires for changes, and skips the service worker so
  *  Pi data is always live (never served from the offline cache). A 401 sends you to the login page. */
@@ -85,7 +85,8 @@ export class Api {
     return s;
   }
   aiSetup(body: { model?: string; remove?: boolean }) { return this.job('/api/ai/setup', body); }
-  digest() { return firstValueFrom(this.http.get<{ latest: Digest | null; writing: string | null; error: string | null }>('/api/ai/digest')); }
+  digest() { return firstValueFrom(this.http.get<{ latest: Digest | null; writing: string | null; error: string | null; printed: PrintLog | null }>('/api/ai/digest')); }
+  printDigest() { return firstValueFrom(this.http.post<{ printed: PrintLog }>('/api/ai/digest/print', {})); }
   newDigest() { return firstValueFrom(this.http.post<{ writing: string }>('/api/ai/digest', {})); }
 
   // files

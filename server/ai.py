@@ -7,7 +7,10 @@ itself, which is where small models go wrong.
 
 config.json, all optional:
     "ai": {"url": "http://127.0.0.1:11434", "model": "qwen3.5:2b", "pi": "server",
-           "digest_hour": 7, "digest_email": ""}
+           "digest_hour": 7, "digest_email": "",
+           "print_hour": 9, "print_url": "http://127.0.0.1:5000/notes/print", "print_width": 32}
+
+print_hour: when the summary goes to the receipt printer (through the Unifi API's /notes/print). null turns it off.
 """
 import json
 import re
@@ -16,7 +19,8 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULTS = {"url": "http://127.0.0.1:11434", "model": "qwen3.5:2b", "digest_hour": 7, "digest_email": ""}
+DEFAULTS = {"url": "http://127.0.0.1:11434", "model": "qwen3.5:2b", "digest_hour": 7, "digest_email": "",
+            "print_hour": 9, "print_url": "http://127.0.0.1:5000/notes/print", "print_width": 32}
 
 # One answer at a time: the Pi has 4 cores and Ollama gets 3 of them. A second request would only wait.
 _busy = threading.Lock()
@@ -51,7 +55,8 @@ def status(cfg):
     """Is the AI service there, which models does it have, is one loaded (using RAM) right now?"""
     s = settings(cfg)
     out = {"model": s["model"], "pi": s["pi"], "url": s["url"], "running": False, "installed": False,
-           "loaded": None, "models": [], "busy": busy(), "digest_hour": s["digest_hour"]}
+           "loaded": None, "models": [], "busy": busy(), "digest_hour": s["digest_hour"],
+           "print_hour": s["print_hour"] if s.get("print_url") else None}
     try:
         with _request(s["url"] + "/api/version", timeout=3) as r:
             out["version"] = json.load(r).get("version")

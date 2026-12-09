@@ -52,6 +52,10 @@
             ],
             "styles": [
               "node_modules/@xterm/xterm/css/xterm.css",
+              "node_modules/@fontsource/schibsted-grotesk/latin-400.css",
+              "node_modules/@fontsource/schibsted-grotesk/latin-600.css",
+              "node_modules/@fontsource/schibsted-grotesk/latin-700.css",
+              "node_modules/@fontsource/martian-mono/latin-400.css",
               "src/styles.css"
             ]
           },
@@ -60,13 +64,13 @@
               "budgets": [
                 {
                   "type": "initial",
-                  "maximumWarning": "400kB",
+                  "maximumWarning": "500kB",
                   "maximumError": "800kB"
                 },
                 {
                   "type": "anyComponentStyle",
-                  "maximumWarning": "4kB",
-                  "maximumError": "8kB"
+                  "maximumWarning": "12kB",
+                  "maximumError": "16kB"
                 }
               ],
               "outputHashing": "all",

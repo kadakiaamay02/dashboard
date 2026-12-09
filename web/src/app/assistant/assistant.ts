@@ -3,7 +3,7 @@ import { blocks } from '../ai-answer/ai-run';
 import { Api, errorText } from '../api.service';
 import { ago } from '../format';
 import { Jobs } from '../jobs.service';
-import { Digest } from '../models';
+import { Digest, PrintLog } from '../models';
 import { Toast } from '../toast.service';
 
 /** The dashboard's AI card: this morning's summary, and setting the model up. */
@@ -19,6 +19,20 @@ export class Assistant implements OnInit, OnDestroy {
   readonly ai = this.api.ai;
   readonly digest = signal<Digest | null>(null);
   readonly writing = signal<string | null>(null);
+  readonly printed = signal<PrintLog | null>(null);
+  readonly printing = signal(false);
+  /** What the card says about paper: printed, failed, or when it will print. Only about the summary shown. */
+  readonly paper = computed(() => {
+    const d = this.digest(), p = this.printed(), h = this.ai()?.print_hour;
+    if (p && d && p.date === d.date) {
+      const t = new Date(p.at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      return p.ok ? { text: `printed at ${t}`, bad: false, title: '' }
+                  : { text: 'didn’t print', bad: true, title: p.error ?? '' };
+    }
+    if (h == null || !d || d.date !== new Date().toLocaleDateString('en-CA')) return null;
+    const at = new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return new Date().getHours() < h ? { text: `prints at ${at}`, bad: false, title: '' } : null;
+  });
   readonly loaded = signal(false);
   readonly showFacts = signal(false);
   readonly collapsed = signal(this.stored('assistant-collapsed') === '1');
@@ -36,6 +50,10 @@ export class Assistant implements OnInit, OnDestroy {
     const h = this.ai()?.digest_hour;
     return h == null ? null : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   });
+  readonly printLabel = computed(() => {
+    const h = this.ai()?.print_hour;
+    return h == null ? null : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  });
   readonly ago = ago;
   gb(n: number) { return (n / 1e9).toFixed(1); }
   private timer?: ReturnType<typeof setTimeout>;
@@ -49,6 +67,7 @@ export class Assistant implements OnInit, OnDestroy {
     try {
       const [, d] = await Promise.all([this.api.loadAi(), this.api.digest()]);
       this.digest.set(d.latest);
+      this.printed.set(d.printed);
       const wasWriting = this.writing();
       this.writing.set(d.writing);
       if (wasWriting && !d.writing && d.error) this.toast.show(`The summary failed: ${d.error}`);
@@ -64,6 +83,15 @@ export class Assistant implements OnInit, OnDestroy {
       this.collapsed.set(false);
       this.poll();
     } catch (e) { this.toast.show(errorText(e)); }
+  }
+
+  async print() {
+    this.printing.set(true);
+    try {
+      this.printed.set((await this.api.printDigest()).printed);
+      this.toast.show('Sent to the printer');
+    } catch (e) { this.toast.show(`It didn’t print: ${errorText(e)}`); this.poll(); }
+    this.printing.set(false);
   }
 
   async setup(model?: string) {

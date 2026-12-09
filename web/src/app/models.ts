@@ -173,7 +173,11 @@ export interface AiStatus {
   loaded: { name: string; size: number; until: string } | null;
   models: { name: string; size: number }[];
   busy: string | null; digest_hour: number | null;
+  print_hour: number | null;   // when the summary goes to the receipt printer; null = never
 }
+
+/** The last time a summary went to the receipt printer. */
+export interface PrintLog { date: string; at: number; ok: boolean; error: string | null; tries: number; why: string; }
 
 export interface Digest {
   date: string; created: number; facts: string[]; text: string | null; model: string;
