@@ -3,7 +3,7 @@ import { inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { catchError, throwError } from 'rxjs';
-import { AddSiteRequest, AiStatus, Digest, PrintLog, FileBackup, LogResult, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
+import { AccountInfo, AddSiteRequest, AiStatus, AutoDeployInfo, BackupInfo, Digest, PrintLog, PushInfo, UsbDrive, UptimeItem, UptimeSeries, FileBackup, LogResult, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
 
 /** Every request carries the header the server requires for changes, and skips the service worker so
  *  Pi data is always live (never served from the offline cache). A 401 sends you to the login page. */
@@ -86,6 +86,48 @@ export class Api {
   }
   aiSetup(body: { model?: string; remove?: boolean }) { return this.job('/api/ai/setup', body); }
   digest() { return firstValueFrom(this.http.get<{ latest: Digest | null; writing: string | null; error: string | null; printed: PrintLog | null }>('/api/ai/digest')); }
+  /** 30 days of history for every site, Pi and the API; refreshed by whoever shows it, at most every few minutes. */
+  readonly uptime = signal<Record<string, UptimeItem> | null>(null);
+  private uptimeAt = 0;
+  async loadUptime(force = false) {
+    if (!force && Date.now() - this.uptimeAt < 120_000) return;
+    this.uptimeAt = Date.now();
+    try { this.uptime.set((await firstValueFrom(this.http.get<{ items: Record<string, UptimeItem> }>('/api/uptime'))).items); }
+    catch { this.uptimeAt = 0; }
+  }
+  uptimeSeries(key: string, hours: number) {
+    return firstValueFrom(this.http.get<UptimeSeries>('/api/uptime/series', { params: { key, hours } }));
+  }
+  account() { return firstValueFrom(this.http.get<AccountInfo>('/api/account')); }
+  passkeyRegisterOptions() { return firstValueFrom(this.http.post<Record<string, unknown>>('/api/passkeys/register/options', {})); }
+  passkeyRegister(credential: unknown, name: string) {
+    return firstValueFrom(this.http.post<AccountInfo>('/api/passkeys/register/verify', { credential, name }));
+  }
+  passkeyDelete(id: string) { return firstValueFrom(this.http.post<AccountInfo>('/api/passkeys/delete', { id })); }
+  passkeyLoginOptions() { return firstValueFrom(this.http.post<Record<string, unknown>>('/api/login/passkey/options', {})); }
+  passkeyLogin(credential: unknown) { return firstValueFrom(this.http.post<{ authenticated: boolean }>('/api/login/passkey/verify', { credential })); }
+  endSession(id: string) { return firstValueFrom(this.http.post<AccountInfo | { ok: boolean }>('/api/account/sessions/end', { id })); }
+  endOtherSessions() { return firstValueFrom(this.http.post<AccountInfo>('/api/account/sessions/end', { others: true })); }
+  backupInfo() { return firstValueFrom(this.http.get<BackupInfo>('/api/backups')); }
+  backupDrives() { return firstValueFrom(this.http.post<{ drives: UsbDrive[] }>('/api/backups/drives', {})); }
+  backupUseDrive(uuid: string) { return firstValueFrom(this.http.post<JobSummary>('/api/backups/drive', { uuid })); }
+  backupFormatDrive(path: string) { return firstValueFrom(this.http.post<JobSummary>('/api/backups/drive', { format: true, path })); }
+  backupRun(pi?: string) { return firstValueFrom(this.http.post<JobSummary | { ok: boolean }>('/api/backups/run', pi ? { pi } : {})); }
+  backupSettings(body: { time?: string; keep?: number; pi?: string; on?: boolean }) {
+    return firstValueFrom(this.http.post<BackupInfo>('/api/backups/settings', body));
+  }
+  pushInfo() { return firstValueFrom(this.http.get<PushInfo>('/api/push')); }
+  pushSubscribe(subscription: PushSubscriptionJSON, label: string) {
+    return firstValueFrom(this.http.post<PushInfo>('/api/push/subscribe', { subscription, label }));
+  }
+  pushUnsubscribe(endpoint: string) { return firstValueFrom(this.http.post<PushInfo>('/api/push/unsubscribe', { endpoint })); }
+  pushEvents(key: string, on: boolean) { return firstValueFrom(this.http.post<PushInfo>('/api/push/events', { key, on })); }
+  pushTest() { return firstValueFrom(this.http.post<{ sent: number }>('/api/push/test', {})); }
+  autoDeploy() { return firstValueFrom(this.http.get<AutoDeployInfo>('/api/autodeploy')); }
+  autoDeployDiscover() { return firstValueFrom(this.http.post<AutoDeployInfo>('/api/autodeploy/discover', {})); }
+  autoDeploySecret(renew = false) { return firstValueFrom(this.http.post<{ secret: string }>('/api/autodeploy/secret', { new: renew })); }
+  autoDeployToggle(key: string, on: boolean) { return firstValueFrom(this.http.post('/api/autodeploy/toggle', { key, on })); }
+  autoUpdates(pi: string, on: boolean) { return firstValueFrom(this.http.post<JobSummary>(`/api/pis/${pi}/auto-updates`, { on })); }
   applyFix(id: string, fix: string) { return firstValueFrom(this.http.post<JobSummary>('/api/fix/apply', { id, fix })); }
   printDigest() { return firstValueFrom(this.http.post<{ printed: PrintLog }>('/api/ai/digest/print', {})); }
   newDigest() { return firstValueFrom(this.http.post<{ writing: string }>('/api/ai/digest', {})); }

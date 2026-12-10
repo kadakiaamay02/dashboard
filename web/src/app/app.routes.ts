@@ -38,6 +38,10 @@ export const routes: Routes = [
     loadComponent: () => import('./site-page/site-page').then((m) => m.SitePage),
   },
   {
+    path: 'settings', canActivate: [signedIn], title: 'Settings · Laezy Dashboard',
+    loadComponent: () => import('./settings/settings-page').then((m) => m.SettingsPage),
+  },
+  {
     path: 'term', canActivate: [signedIn], title: 'Terminal · Laezy Dashboard',
     loadComponent: () => import('./terminal/terminal-page').then((m) => m.TerminalPage),   // xterm.js loads only here
   },

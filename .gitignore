@@ -7,3 +7,6 @@ server/logs/
 server/.venv/
 __pycache__/
 .venv/
+
+# settings the dashboard makes itself: webhook secret, phones to notify, signed-in devices, passkeys
+server/data/

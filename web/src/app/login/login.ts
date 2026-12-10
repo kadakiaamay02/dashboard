@@ -1,7 +1,9 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, ElementRef, HostListener, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api, errorText } from '../api.service';
+import { getPasskey, passkeyError, passkeysSupported } from '../passkey';
 
 const OWNER_KEY = 'laezy-owner-device';
 
@@ -57,6 +59,24 @@ export class Login {
 
   @HostListener('document:keydown.escape')
   onEscape() { if (this.sheet()) this.closeSignin(); }
+
+  readonly canPasskey = passkeysSupported();
+
+  /** Face ID, fingerprint or the device PIN, instead of password and code. */
+  async passkey() {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const cred = await getPasskey(await this.api.passkeyLoginOptions());
+      await this.api.passkeyLogin(cred);
+      try { localStorage.setItem(OWNER_KEY, '1'); } catch { /* private mode */ }
+      await this.router.navigate(['/']);
+    } catch (e) {
+      this.error.set(e instanceof HttpErrorResponse ? errorText(e) : passkeyError(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
 
   async submit() {
     this.busy.set(true);

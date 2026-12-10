@@ -92,9 +92,19 @@ def parse_id(pid, cfg):
     return None
 
 
+def api_service(cfg):
+    """The API's systemd service: api.service in config.json, else unifi-api (what its deploy.sh installs)."""
+    svc = (cfg.get("api") or {}).get("service", "unifi-api")
+    return svc if svc and SERVICE_RE.match(svc) else None
+
+
 def api_port(cfg):
-    m = re.match(r"^https?://(?:127\.0\.0\.1|localhost)(?::(\d+))?", (cfg.get("api") or {}).get("url", ""))
-    return (m.group(1) or "80") if m else None
+    """The port the API listens on, on its Pi: api.port, else the port in a local api.url, else 5000 (Unifi-API's)."""
+    api = cfg.get("api") or {}
+    if str(api.get("port", "")).isdigit():
+        return str(api["port"])
+    m = re.match(r"^https?://(?:127\.0\.0\.1|localhost)(?::(\d+))?", api.get("url", ""))
+    return (m.group(1) or "80") if m else "5000"
 
 
 # ------------------------------------------------------------------ the fixes it can run
@@ -175,6 +185,13 @@ def candidates(cfg, p, ev, info=None):
                           "steps": [step(pi, "sudo -n systemctl enable --now certbot.timer")], "verify": {"service": "certbot.timer", "pi": pi}})
     elif p["kind"] == "api":
         dep = next((x.get("deploy") for x in cfg["pis"] if x["id"] == pi), None)
+        svc = api_service(cfg)
+        if svc and ev.get("unit_exists"):
+            q = shlex.quote(svc)
+            fixes.append({"id": "api-restart", "title": f"Restart the {svc} service",
+                          "about": "start the API again, clearing a crash or a stuck start",
+                          "steps": [step(pi, f"sudo -n systemctl reset-failed {q} 2>/dev/null; sudo -n systemctl restart {q}")],
+                          "verify": {"api": True}})
         if dep and not ev.get("listening"):
             fixes.append({"id": "api-deploy", "title": "Start the API with its deploy command",
                           "about": "nothing is listening on its port", "steps": [step(pi, dep)], "verify": {"api": True}})
@@ -221,6 +238,10 @@ def evidence_text(p, ev):
             lines.append("certbot log:\n" + ai.excerpt(ev["certbot_log"].splitlines(), 1200))
     elif k == "api":
         lines.append(f"Listening on its port: {ev.get('listening') or 'nothing'}")
+        if ev.get("unit_exists"):
+            lines.append(f"Its service {ev.get('unit')} is {'running' if ev.get('unit_active') else 'not running'}.")
+            if ev.get("log"):
+                lines.append("Service log:\n" + ai.excerpt(ev["log"].splitlines(), 2000))
     return "\n".join(lines)
 
 

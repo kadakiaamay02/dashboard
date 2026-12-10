@@ -10,11 +10,12 @@ import { Jobs } from '../jobs.service';
 import { SiteAction, SiteInfo, VisitorStats } from '../models';
 import { Toast } from '../toast.service';
 import { Ask, Dialog } from '../dialog/dialog.service';
+import { UptimeCard } from '../uptime/uptime-card';
 
 /** One website: what's live, where its files are, and the things you'd otherwise SSH in for. */
 @Component({
   selector: 'app-site-page',
-  imports: [FormsModule, RouterLink, Console, AiAnswer],
+  imports: [FormsModule, RouterLink, Console, AiAnswer, UptimeCard],
   templateUrl: './site-page.html',
 })
 export class SitePage implements OnInit {

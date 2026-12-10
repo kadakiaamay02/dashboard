@@ -91,9 +91,39 @@ def pending_updates():
 info["updates"] = pending_updates()
 
 
+def auto_updates():
+    """Whether unattended-upgrades installs updates by itself (see auto-updates.sh)."""
+    try:
+        with open("/etc/apt/apt.conf.d/20auto-upgrades") as f:
+            on = re.search(r'Unattended-Upgrade\s+"([0-9]+)"', f.read())
+        return bool(on and on.group(1) != "0" and os.path.exists("/usr/bin/unattended-upgrade"))
+    except OSError:
+        return False
+
+
+info["auto_updates"] = auto_updates()
+
+
+def newer_kernel():
+    """A kernel of the running kind (rpi-v8, rpi-2712…) installed or rebuilt since boot. Automatic updates
+    don't leave the dashboard's marker, and Pi kernels are often updated in place under the same name,
+    so look at when modules.dep was last written."""
+    running = os.uname().release
+    flavour = running.rsplit("-", 1)[-1]
+    since = time.time() - (info["uptime_s"] or 0) + 300     # ignore anything done while booting
+    try:
+        for v in os.listdir("/lib/modules"):
+            if v.rsplit("-", 1)[-1] == flavour and os.path.getmtime(f"/lib/modules/{v}/modules.dep") > since:
+                return True
+    except OSError:
+        pass
+    return False
+
+
 def reboot_needed():
-    """True after updates that only take effect on a restart (set by the dashboard's update action)."""
-    if os.path.exists("/var/run/reboot-required"):
+    """True after updates that only take effect on a restart: the system's own flag, the dashboard's update
+    action, or a kernel installed since boot (by automatic updates)."""
+    if os.path.exists("/var/run/reboot-required") or newer_kernel():
         return True
     try:
         marker = os.path.getmtime(os.path.expanduser("~/.cache/pi-dashboard-reboot"))

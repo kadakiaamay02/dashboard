@@ -20,6 +20,9 @@
         <button (click)="command('disk')">Disk usage</button>
         <button (click)="command('updates')">Pending updates</button>
         <button (click)="installUpdates()">Install updates…</button>
+        @if (s?.online) {
+          <button (click)="autoUpdates(!s?.auto_updates)">{{ s?.auto_updates ? 'Turn off automatic updates…' : 'Turn on automatic security updates…' }}</button>
+        }
         <hr>
         <button (click)="openSettings()">Settings…</button>
         <button class="danger" (click)="command('reboot')">Reboot…</button>
@@ -50,6 +53,7 @@
     </div>
     <div class="note">
       Up {{ uptime(s.uptime_s) }} · {{ s.os }}
+      @if (s.auto_updates) { · <span title="Security updates install by themselves every day">auto updates</span> }
       @if (s.updates) {
         · <button class="link-btn amber" [disabled]="busy()" (click)="installUpdates()" title="Install them now">{{ s.updates }} updates</button>
       }
@@ -58,6 +62,10 @@
     @if (s.reboot_needed) {
       <div class="note warn">↻ Restart needed to finish installing updates.
         <button class="link-btn" [disabled]="busy()" (click)="command('reboot')">Reboot now</button></div>
+    }
+    @if (backup(); as b) {
+      @if (b.ok) { <div class="note">Backed up {{ ago(b.at) }}</div> }
+      @else { <div class="note warn">Backup failed {{ ago(b.at) }}: {{ b.error }} <a routerLink="/settings" fragment="backups">Backups</a></div> }
     }
     @if (power()) {
       <div class="note warn">⚡ Power: {{ power() }}. Use the official power supply.</div>

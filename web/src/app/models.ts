@@ -50,6 +50,7 @@ export interface PiStatus {
   webserver?: string | null;
   last_deploy?: string | null;
   reboot_needed?: boolean;
+  auto_updates?: boolean;   // unattended-upgrades installs security updates by itself
   ssh_ms?: number;
 }
 
@@ -89,6 +90,48 @@ export interface State {
   jobs: JobSummary[];
   user: string;
   problems?: Problem[];      // what the dashboard could try to fix (server/fixes.py)
+  backups?: Record<string, BackupLast> | null;   // null until a backup drive is set up
+}
+
+/** Uptime history (server/uptime.py). One entry per day, oldest first; up_pct null = no checks that day. */
+export interface UptimeDay { day: string; checks: number; up_pct: number | null; ms: number | null; }
+export interface Outage { start: number; end: number | null; minutes: number; }
+export interface UptimeItem { daily: UptimeDay[]; checks: number; up_pct: number | null; ms: number | null; incidents: Outage[]; }
+export interface UptimeSeries {
+  key: string; from: number; to: number; bucket_s: number;
+  points: { t: number; checks: number; up_pct: number | null; ms: number | null; max_ms: number | null }[];
+}
+
+/** Signing in (server: passkeys and sessions). */
+export interface AccountInfo {
+  user: string;
+  passkeys: { id: string; name: string; created: number; last_used: number | null; rp_id: string }[];
+  sessions: { id: string; current: boolean; created: number; seen: number; ip: string; ua: string; how: string }[];
+}
+
+/** Nightly backups (server/backups.py). */
+export interface BackupLast { at: number; ok: boolean; size?: number; file?: string; seconds?: number; error?: string; why?: string; }
+export interface BackupDrive { mounted: boolean; mount?: string; total?: number; free?: number; device?: string; fstype?: string;
+  label?: string | null; writable?: boolean; in_fstab?: boolean; error?: string; }
+export interface UsbDrive { path: string; disk: string; size: number; model: string; fstype: string | null; label: string | null;
+  uuid: string | null; mountpoint: string | null; }
+export interface BackupInfo {
+  drive: BackupDrive; time: string; keep: number; used: boolean;
+  pis: { id: string; name: string; on: boolean; last: BackupLast | null; files: { name: string; size: number; at: number }[] }[];
+}
+
+/** Phone notifications (server/push.py). */
+export interface PushInfo {
+  public_key: string; events: { key: string; label: string; on: boolean }[];
+  devices: { endpoint: string; label: string; created: number }[];
+}
+
+/** Deploy on push (server/autodeploy.py). */
+export interface AutoDeployTarget { key: string; label: string; repo: string | null; on: boolean; }
+export interface AutoDeployInfo {
+  url: string; has_secret: boolean; targets: AutoDeployTarget[]; discovered: number | null;
+  recent: { at: number; repo: string | null; ref: string; commit: string; message?: string; note?: string;
+            started: { target: string; job?: string; queued?: boolean; error?: string }[] }[];
 }
 
 /** Something wrong that "Fix it" can look into. */

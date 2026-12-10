@@ -7,6 +7,7 @@
   }
   <button class="btn" [disabled]="refreshing()" (click)="refresh()">{{ refreshing() ? 'Checking…' : 'Refresh' }}</button>
   <button class="btn primary" [disabled]="!state()" (click)="openAddSite()">+ Add website</button>
+  <a class="btn ghost" routerLink="/settings" title="Settings: auto-deploy, notifications, backups, sign-in">Settings</a>
   <button class="btn ghost" (click)="logout()" [title]="'Signed in as ' + (state()?.user ?? '')">Sign out</button>
 </header>
 

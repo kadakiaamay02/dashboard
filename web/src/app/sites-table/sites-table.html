@@ -1,7 +1,7 @@
 <div class="table-wrap">
 <table>
   <thead>
-    <tr><th>Site</th><th>Status</th><th>HTTPS</th><th>DNS</th><th>Served by</th><th></th></tr>
+    <tr><th>Site</th><th>Status</th><th>Last 30 days</th><th>HTTPS</th><th>DNS</th><th>Served by</th><th></th></tr>
   </thead>
   <tbody>
     @for (r of rows(); track r.site.domain) {
@@ -20,6 +20,7 @@
             <span class="pill bad">down</span> <span class="meta err" [title]="r.error">{{ r.error }}</span>
           }
         </td>
+        <td><a class="ut-link" [routerLink]="['/site', r.site.domain]" fragment="uptime" title="Uptime history"><app-uptime-strip [item]="uptime()?.['site:' + r.site.domain]" /></a></td>
         <td>
           @if (r.s) {
             @if (r.s.cert.days != null) {
@@ -64,6 +65,7 @@
           @else if (a.s.code) { <span class="pill" [class]="a.s.code < 400 ? 'ok' : 'bad'">{{ a.s.code }}</span> <span class="meta">{{ a.s.ms }} ms</span> }
           @else { <span class="pill bad">down</span> <span class="meta err" [title]="a.s.error">{{ a.s.error }}</span> }
         </td>
+        <td><app-uptime-strip [item]="uptime()?.['api']" /></td>
         <td></td><td></td>
         <td class="mono">{{ a.pi?.name }}</td>
         <td class="right">
@@ -72,7 +74,7 @@
       </tr>
     }
     @if (!rows().length && !apiRow()) {
-      <tr><td colspan="6" class="empty">No websites yet.</td></tr>
+      <tr><td colspan="7" class="empty">No websites yet.</td></tr>
     }
   </tbody>
 </table>

@@ -85,6 +85,8 @@ export class Fixer {
     if (ev === 'step') this.step.set(d.text);
     else if (ev === 'error') this.fail(d.error);
     else if (ev === 'result') {
+      const p = this.problem();
+      if (p && d.problem?.title) this.problem.set({ ...p, ...d.problem });   // the server's own title for it
       this.result.set(d);
       this.chosen.set(d.pick);
       this.state.set('ready');

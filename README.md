@@ -76,6 +76,50 @@ When a Pi card shows **N updates**, click it, or use **⋯ → Install updates�
 
 Updates can take several minutes, longer on a Pi Zero. Deploys to that Pi wait until the update is finished.
 
+**Automatic security updates:** **⋯ → Turn on automatic security updates…** installs `unattended-upgrades` on that Pi. Security updates then install by themselves once a day. Other updates still wait for **Install updates**. The Pi never restarts by itself: when an update needs a restart, the card and the morning summary say so. It never runs `autoremove`, which on Raspberry Pi OS can take desktop parts with it. The card shows **auto updates** while it's on.
+
+## Uptime
+
+Every check (every 30 seconds) is kept for 35 days in `server/logs/uptime.db`. The sites table shows the last 30 days as a strip: green is all up, amber some downtime, red more than 1% down, grey no checks. A site's page has the **Uptime** card: the percentage, the average response time, a response-time chart (24 hours, 7 days or 30 days) and the list of outages. An outage is two or more failed checks in a row, so one slow answer doesn't count. The morning summary mentions any site that was down the day before.
+
+## Settings
+
+**Settings** in the header has four parts.
+
+### Notifications
+
+Turn them on from your phone. On an iPhone, first add the dashboard to the Home Screen (Share › Add to Home Screen), then open **Settings › Notifications** from there. Each device that turns them on gets them. You choose what's worth one:
+
+- a website goes down (after two failed checks in a row, about a minute) and when it's back
+- a Pi goes offline, or a service fails
+- a deploy fails, or an auto-deploy is rolled back
+- a certificate has under 14 days left (once a day at most, between 9 and 9)
+- a nightly backup fails
+
+Tapping one opens the dashboard; for a down site or a failed service it opens **Fix it** on it. It's standard Web Push: the keys are made on the Pi and kept in `server/data/push.json`.
+
+### Auto-deploy
+
+When you push to a repo's main branch, every site and Pi built from that repo deploys by itself. A website is checked afterwards; if it answered before the deploy and doesn't now, it's rolled back to the version before and you get a notification. Pi apps check themselves (Unifi-API's `deploy.sh` does).
+
+To set it up, add a webhook to each repo on GitHub (**Settings › Webhooks › Add webhook**). The settings page shows what to paste: the URL (`https://<your domain>/api/hooks/github`), content type `application/json`, the secret, and "Just the push event". Deliveries without the right signature are refused.
+
+The dashboard finds each site's and Pi's repo from its folder's git remote. A Pi's is found from the folder its deploy command `cd`s into. If it can't find one, set `"repo": "owner/name"` on that site or Pi in `config.json`. Each can be switched off. A push while that site or Pi is busy waits until it's free. **Recent pushes** lists what each push started.
+
+### Backups
+
+Every night (03:30 by default) each Pi is backed up onto a USB drive plugged into the web Pi. A backup is the same file `deploy/migrate/backup.sh` makes: the settings, websites, certificates, your home folder and safe copies of the databases. So `restore.sh` can rebuild a Pi from it on a fresh card. The dashboard streams it over SSH straight onto the drive; nothing is written to the Pi's own card. The last 7 per Pi are kept; when the drive gets full, the oldest goes first.
+
+Setting up the drive: plug it in, then **Find USB drives**. **Use this drive** mounts it at `/mnt/pi-backups`, now and after every restart (with `nofail`, so the Pi still starts without it). **Erase and format…** makes it ext4 first; you type ERASE to confirm. The system's own disk is never offered. FAT32 drives can't hold files over 4 GB; ext4 or exFAT can.
+
+Each Pi card shows when it was last backed up. A failed backup, or none for 2 days, shows on the card, in the morning summary and as a notification.
+
+### Sign-in
+
+**Add a passkey** on each phone or computer you use. The device asks for Face ID, a fingerprint or its PIN and keeps the passkey. After that, **Sign in with a passkey** works there instead of the password and code. A passkey only works on the dashboard's own address, so a fake site can't use it. The password and code always work too.
+
+**Signed in now** lists every device that's signed in, with its address and when it was last seen. Sign any of them out, or all but this one, which is worth doing if a phone is lost.
+
 ## Adding another Raspberry Pi
 
 Press **+ Add a Raspberry Pi**, the dashed card after your Pis.
@@ -234,7 +278,9 @@ These also sign out every browser.
 - After 5 wrong sign-ins from one address, that address is locked out for 15 minutes. Each authenticator code works only once.
 - The session cookie is HTTPS-only, HttpOnly and SameSite=Strict, and changes need a header other sites can't send. A page you visit elsewhere can't trigger a deploy or a reboot.
 - Sessions last 12 hours. Search engines are asked not to index the site.
-- `server/config.json`, `server/auth.json` and `server/logs/` are git-ignored and stay on the Pi.
+- Each sign-in is listed under **Settings › Sign-in**, and any can be signed out from there.
+- `/api/hooks/github` is the one address open without signing in, and it only acts on a delivery signed with the webhook secret.
+- `server/config.json`, `server/auth.json`, `server/logs/` and `server/data/` are git-ignored and stay on the Pi.
 
 ## Adding a website
 
@@ -268,8 +314,13 @@ cd ..\web; npm install; npm start         # app on http://localhost:4200, /api i
 | `server/app.py` | The API: status polling every 30 s, actions, live output streaming |
 | `server/streams.py` | Browser terminals and live logs (an SSH session per tab, streamed to the page) |
 | `server/fixes.py` | Fix it: the problems it can fix, the fixed list of fixes, and asking the model to pick one |
+| `server/uptime.py` | Uptime history: every check, per day, and the outages |
+| `server/push.py` | Phone notifications: who gets them, and when a problem is worth one |
+| `server/autodeploy.py` | Deploy on push: the webhook's signature and which sites and Pis a repo deploys |
+| `server/backups.py` | Nightly backups onto the USB drive |
+| `server/sessions.py` | Signed-in devices |
 | `server/ai.py` | Talks to the local model: one answer at a time, log trimming, the prompts |
 | `server/auth.py`, `server/manage.py` | Password and authenticator login |
-| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh`, `ai-setup.sh`, `digest.py`, `visitors.py`, `logquery.py` |
+| `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh`, `ai-setup.sh`, `digest.py`, `visitors.py`, `logquery.py`, `fixcheck.py`, `auto-updates.sh`, `usb-drive.sh` |
 | `deploy/install.sh` | One-time install on the web Pi |
 | `deploy.sh` | Updates the dashboard itself |

@@ -1,0 +1,87 @@
+<section class="card set-card" id="backups">
+  <h2>Backups</h2>
+  <p class="set-lede">Every night, each Pi is backed up onto a USB drive plugged into the web Pi. A backup holds the
+    settings, websites, certificates, your home folder and databases: what you need to rebuild a Pi on a new card
+    with <code>restore.sh</code>.</p>
+
+  @if (info(); as i) {
+    <h3>Drive</h3>
+    @if (i.drive.mounted) {
+      <div class="set-row">
+        <span>
+          <span class="dot ok" aria-hidden="true"></span>
+          {{ i.drive.label || i.drive.device }} at <code>{{ i.drive.mount }}</code> · {{ bytes(i.drive.free) }} free of {{ bytes(i.drive.total) }}
+          @if (i.drive.fstype === 'vfat') { <span class="amber"> · FAT32: files over 4 GB won’t fit</span> }
+        </span>
+        <button class="btn small ghost" [disabled]="looking()" (click)="findDrives()">Change drive</button>
+      </div>
+      @if (usedPct() != null) { <div class="bar set-bar"><i [class]="usedPct()! > 90 ? 'bad' : usedPct()! > 75 ? 'warn' : 'ok'" [style.width.%]="usedPct()"></i></div> }
+    } @else if (i.used || i.drive.in_fstab) {
+      <p class="note warn">The backup drive isn’t mounted. Plug it into the web Pi; it’s found by itself. @if (i.drive.error) { ({{ i.drive.error }}) }</p>
+      <button class="btn small" [disabled]="looking()" (click)="findDrives()">{{ looking() ? 'Looking…' : 'Find USB drives' }}</button>
+    } @else {
+      <div class="set-row">
+        <span class="faint">No backup drive yet. Plug a USB drive into the web Pi, then look for it.</span>
+        <button class="btn small primary" [disabled]="looking()" (click)="findDrives()">{{ looking() ? 'Looking…' : 'Find USB drives' }}</button>
+      </div>
+    }
+
+    @if (drives(); as ds) {
+      @if (!ds.length) {
+        <p class="note warn">No USB drive found on the web Pi. Plug one in and look again.</p>
+      } @else {
+        <ul class="set-list">
+          @for (d of ds; track d.path) {
+            <li>
+              <span>{{ name(d) }} <span class="meta">{{ d.path }} · {{ d.fstype || 'not formatted' }}@if (d.mountpoint) { · at {{ d.mountpoint }} }</span></span>
+              @if (usable(d)) { <button class="btn small primary" (click)="use(d)">Use this drive</button> }
+              <button class="btn small danger" (click)="format(d)">Erase and format…</button>
+            </li>
+          }
+        </ul>
+      }
+    }
+
+    <h3>When</h3>
+    <form class="set-row set-form" (submit)="$event.preventDefault(); saveSchedule()">
+      <label>Every night at <input type="time" name="time" [(ngModel)]="time" required></label>
+      <label>keep the last <input type="number" name="keep" min="1" max="60" [(ngModel)]="keep" required> per Pi</label>
+      <button class="btn small" type="submit">Save</button>
+    </form>
+
+    <div class="set-h3row">
+      <h3>Pis</h3>
+      <button class="btn small" [disabled]="!i.drive.mounted" (click)="runNow()">Back up all now</button>
+    </div>
+    <ul class="set-list">
+      @for (p of i.pis; track p.id) {
+        <li class="set-pi">
+          <label class="switch">
+            <input type="checkbox" [checked]="p.on" (change)="include(p.id, $any($event.target).checked)" [attr.aria-label]="'Back up ' + p.name + ' every night'">
+            <span></span>
+          </label>
+          <span>
+            <b>{{ p.name }}</b>
+            @if (p.last; as l) {
+              @if (l.ok) { <span class="meta"> · backed up {{ ago(l.at) }}, {{ bytes(l.size) }}</span> }
+              @else { <span class="red small"> · failed {{ ago(l.at) }}: {{ l.error }}</span> }
+            } @else { <span class="meta"> · not backed up yet</span> }
+          </span>
+          @if (p.files.length) {
+            <button class="btn small ghost" (click)="open.set(open() === p.id ? null : p.id)" [attr.aria-expanded]="open() === p.id">{{ p.files.length }} on the drive</button>
+          }
+          <button class="btn small" [disabled]="!i.drive.mounted" (click)="runNow(p.id)">Back up now</button>
+        </li>
+        @if (open() === p.id) {
+          <li class="set-files">
+            <ul>
+              @for (f of p.files; track f.name) { <li><code>{{ f.name }}</code><span class="meta">{{ bytes(f.size) }} · {{ ago(f.at) }}</span></li> }
+            </ul>
+            <p class="faint small">To rebuild this Pi from one: put a fresh Raspberry Pi OS on a card, copy the file to the Pi, and run
+              <code>restore.sh</code> on it (README › Moving the web Pi to a new OS).</p>
+          </li>
+        }
+      }
+    </ul>
+  }
+</section>

@@ -1,0 +1,42 @@
+<section class="card set-card" id="signin">
+  <h2>Sign-in</h2>
+  <p class="set-lede">A passkey lets you sign in with Face ID, a fingerprint or the device PIN instead of the password and code.
+    It only works on this dashboard’s own address, so it can’t be phished.</p>
+
+  @if (info(); as i) {
+    <div class="set-h3row">
+      <h3>Passkeys</h3>
+      @if (supported) { <button class="btn small primary" [disabled]="busy()" (click)="add()">Add a passkey</button> }
+    </div>
+    @if (!supported) { <p class="note warn">This browser can’t make passkeys.</p> }
+    @if (!i.passkeys.length) {
+      <p class="faint">None yet. Your password and code still work either way.</p>
+    } @else {
+      <ul class="set-list">
+        @for (p of i.passkeys; track p.id) {
+          <li>
+            <span><b>{{ p.name }}</b>&ngsp;<span class="meta">added {{ ago(p.created) }} · {{ p.last_used ? 'used ' + ago(p.last_used) : 'not used yet' }}</span></span>
+            <button class="btn small ghost" (click)="remove(p)">Remove</button>
+          </li>
+        }
+      </ul>
+    }
+
+    <div class="set-h3row">
+      <h3>Signed in now</h3>
+      @if (i.sessions.length > 1) { <button class="btn small danger" (click)="signOutOthers()">Sign out everywhere else</button> }
+    </div>
+    <ul class="set-list">
+      @for (s of i.sessions; track s.id) {
+        <li>
+          <span>
+            <b>{{ device(s.ua) }}</b>@if (s.current) { <span class="pill ok">this one</span> }
+            <span class="meta"> · {{ s.ip }} · signed in {{ ago(s.created) }} with {{ s.how }} · last seen {{ ago(s.seen) }}</span>
+          </span>
+          <button class="btn small ghost" (click)="signOut(s)">Sign out</button>
+        </li>
+      }
+    </ul>
+    <p class="faint small">A sign-in lasts 12 hours. Changing the password on the Pi (<code>manage.py password</code>) signs out every device.</p>
+  }
+</section>

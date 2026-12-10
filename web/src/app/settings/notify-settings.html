@@ -1,0 +1,50 @@
+<section class="card set-card" id="notifications">
+  <h2>Notifications</h2>
+  <p class="set-lede">Get a notification on your phone when something needs you. Tapping it opens the dashboard,
+    on Fix it when there’s something to fix.</p>
+
+  <h3>This device</h3>
+  @if (blocker(); as why) {
+    <p class="note warn">{{ why }}</p>
+  } @else if (onHere()) {
+    <div class="set-row">
+      <span><span class="dot ok" aria-hidden="true"></span> Notifications are on here.</span>
+      <span class="set-actions">
+        <button class="btn small" [disabled]="busy()" (click)="test()">Send a test</button>
+        <button class="btn small ghost" [disabled]="busy()" (click)="turnOff()">Turn off</button>
+      </span>
+    </div>
+  } @else {
+    <div class="set-row">
+      <span class="faint">Off on this device.</span>
+      <button class="btn small primary" [disabled]="busy() || !info()" (click)="turnOn()">Turn on notifications</button>
+    </div>
+  }
+
+  <h3>Send one when</h3>
+  <div class="set-checks">
+    @for (e of events(); track e.key) {
+      <label class="set-check">
+        <input type="checkbox" [checked]="e.on" (change)="setEvent(e.key, $any($event.target).checked)">
+        <span>{{ e.label }}</span>
+      </label>
+    }
+  </div>
+  <p class="faint small">A website or Pi counts as down after two failed checks in a row, about a minute, so one slow answer doesn’t wake you.</p>
+
+  @if (info()?.devices?.length) {
+    <h3>Devices that get them</h3>
+    <ul class="set-list">
+      @for (d of info()!.devices; track d.endpoint) {
+        <li>
+          <span>{{ d.label }}@if (d.endpoint === mine()) { <span class="pill ok">this one</span> }</span>
+          <span class="meta">since {{ since(d.created) }}</span>
+          <button class="btn small ghost" [disabled]="busy()" (click)="d.endpoint === mine() ? turnOff() : turnOff(d.endpoint)">Remove</button>
+        </li>
+      }
+    </ul>
+    @if (!onHere()) {
+      <div class="card-actions"><button class="btn small" [disabled]="busy()" (click)="test()">Send a test to them</button></div>
+    }
+  }
+</section>

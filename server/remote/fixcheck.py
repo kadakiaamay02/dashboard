@@ -4,7 +4,7 @@
 #   disk             how full / is, and how much the apt cache and the system journal could give back
 #   site <domain>    which web server serves it, whether it's running, what the site answers on the Pi itself
 #   cert <domain>    the certificate certbot has for it, and whether automatic renewal is on
-#   api <port>       whether anything listens on the API's port
+#   api <port> [unit]  whether anything listens on the API's port, and its service's state and log
 import json, os, re, subprocess, sys
 
 KIND = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -119,5 +119,12 @@ elif KIND == "cert" and re.match(r"^[a-z0-9.-]{1,253}$", TARGET):
 
 elif KIND == "api" and TARGET.isdigit():
     out["listening"] = holders(int(TARGET))
+    unit = sys.argv[3] if len(sys.argv) > 3 and NAME_RE.match(sys.argv[3]) else None
+    if unit:
+        out["unit"] = unit
+        out["unit_exists"] = run(["systemctl", "cat", unit + ".service"])[0] == 0
+        if out["unit_exists"]:
+            out["unit_active"] = active(unit)
+            out["log"] = tail(run(["journalctl", "-u", unit, "-n", "40", "--no-pager", "-o", "short"])[1], 40)
 
 print(json.dumps(out))

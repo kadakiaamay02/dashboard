@@ -1,0 +1,64 @@
+<section class="card uptime-card" id="uptime">
+  <div class="card-h">
+    <h2>Uptime</h2>
+    <div class="seg" role="group" aria-label="Range">
+      @for (r of ranges; track r.id) {
+        <button [class.on]="range() === r.id" [attr.aria-pressed]="range() === r.id" (click)="range.set(r.id)">{{ r.label }}</button>
+      }
+    </div>
+  </div>
+
+  @if (item(); as it) {
+    <app-uptime-strip [item]="it" [big]="true" />
+    <div class="ut-days meta"><span>30 days ago</span><span>today</span></div>
+    <div class="ut-stats">
+      <div><b>{{ it.up_pct == null ? '–' : it.up_pct + '%' }}</b><span>up, last 30 days</span></div>
+      <div><b>{{ it.ms != null ? it.ms + ' ms' : '–' }}</b><span>average response</span></div>
+      <div><b>{{ it.incidents.length }}</b><span>{{ it.incidents.length === 1 ? 'outage' : 'outages' }}</span></div>
+    </div>
+  } @else {
+    <p class="faint">No history yet. It builds up from now on, one check every 30 seconds.</p>
+  }
+
+  <div class="ut-chart" #box>
+    <div class="ut-chart-h meta">Response time (ms)@if (loading()) { <span class="spin"></span> }</div>
+    @if (chart(); as c) {
+      <svg [attr.viewBox]="'0 0 ' + c.W + ' ' + H" [attr.width]="c.W" [attr.height]="H" role="img"
+           [attr.aria-label]="'Response time over the last ' + (range() === 24 ? '24 hours' : range() === 168 ? '7 days' : '30 days')"
+           (pointermove)="move($event)" (pointerleave)="hover.set(null)">
+        @for (g of c.grid; track $index) {
+          <line class="ut-grid" [attr.x1]="pad.l" [attr.x2]="c.W - pad.r" [attr.y1]="g.y" [attr.y2]="g.y" />
+          <text class="ut-axis" [attr.x]="pad.l - 6" [attr.y]="g.y + 4" text-anchor="end">{{ g.label }}</text>
+        }
+        @for (tk of c.ticks; track tk.i) {
+          <text class="ut-axis" [attr.x]="tk.x" [attr.y]="H - 8" text-anchor="middle">{{ tk.label }}</text>
+        }
+        @for (o of c.down; track o.i) {
+          <rect class="ut-down" [attr.x]="o.x - c.bw / 2" [attr.y]="H - pad.b + 3" [attr.width]="c.bw" height="5" rx="1" />
+        }
+        <path class="ut-line" [attr.d]="c.d" />
+        @if (tip(); as t) {
+          <line class="ut-cross" [attr.x1]="t.x" [attr.x2]="t.x" [attr.y1]="pad.t" [attr.y2]="H - pad.b" />
+          @if (t.y != null) { <circle class="ut-dot" [attr.cx]="t.x" [attr.cy]="t.y" r="4" /> }
+        }
+        <rect [attr.x]="pad.l" [attr.y]="0" [attr.width]="c.W - pad.l - pad.r" [attr.height]="H" fill="transparent" />
+      </svg>
+      @if (tip(); as t) {
+        <div class="ut-tip" [style.left.px]="t.x" [class.left]="t.left">
+          <b>{{ t.label }}</b><span>{{ t.text }}</span>@if (t.up) { <span class="red">▼ {{ t.up }}</span> }
+        </div>
+      }
+      @if (c.empty && !loading()) { <div class="ut-empty faint">No answers recorded in this range yet.</div> }
+      @if (c.down.length) { <div class="meta ut-legend"><i class="ut-down-key"></i> red marks: some checks failed then</div> }
+    }
+  </div>
+
+  @if (outages().length) {
+    <h3 class="ut-h3">Outages</h3>
+    <ul class="ut-out">
+      @for (o of outages(); track o.start) {
+        <li><span>{{ when(o.start) }}</span><span class="meta">{{ o.end ? dur(o.minutes) : 'still down · ' + dur(o.minutes) }}</span></li>
+      }
+    </ul>
+  }
+</section>

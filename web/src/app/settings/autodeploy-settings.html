@@ -1,0 +1,80 @@
+<section class="card set-card" id="autodeploy">
+  <h2>Auto-deploy</h2>
+  <p class="set-lede">When you push to a repo’s main branch, the sites and Pis built from it deploy by themselves.
+    Websites are checked afterwards, and if one stops answering it’s rolled back to the version before.</p>
+
+  <h3>Set it up in GitHub, once per repo</h3>
+  <ol class="set-steps">
+    <li>In the repo on GitHub, open <b>Settings › Webhooks › Add webhook</b>.</li>
+    <li><b>Payload URL:</b>
+      @if (info(); as i) {
+        <span class="copyable"><code>{{ i.url }}</code><button class="btn small" (click)="copy(i.url, 'URL')">Copy</button></span>
+      }
+    </li>
+    <li><b>Content type:</b>&ngsp;<code>application/json</code></li>
+    <li><b>Secret:</b>
+      @if (secret(); as s) {
+        <span class="copyable"><code class="secret">{{ s }}</code><button class="btn small" (click)="copy(s, 'Secret')">Copy</button></span>
+      } @else {
+        <button class="btn small" (click)="showSecret()">Show secret</button>
+      }
+    </li>
+    <li><b>Which events:</b> Just the push event. Then <b>Add webhook</b>. GitHub sends a test, which shows up under Recent pushes below.</li>
+  </ol>
+  @if (repos().length) {
+    <p class="faint small">Repos found on your Pis: @for (r of repos(); track r; let last = $last) { <code>{{ r }}</code>@if (!last) {, } }</p>
+  }
+
+  <div class="set-h3row">
+    <h3>What deploys by itself</h3>
+    <button class="btn small" [disabled]="finding()" (click)="discover()">{{ finding() ? 'Looking…' : 'Look for repos again' }}</button>
+  </div>
+  @if (info(); as i) {
+    <div class="table-wrap">
+      <table class="set-table">
+        <thead><tr><th>Site or Pi</th><th>Repo</th><th class="right">Deploy on push</th></tr></thead>
+        <tbody>
+          @for (t of i.targets; track t.key) {
+            <tr>
+              <td>{{ t.label }}</td>
+              <td>
+                @if (t.repo) { <code>{{ t.repo }}</code> }
+                @else { <span class="faint" title="No GitHub remote found in its folder. Set &quot;repo&quot; on it in config.json.">not found</span> }
+              </td>
+              <td class="right">
+                <label class="switch" [class.dis]="!t.repo">
+                  <input type="checkbox" [checked]="t.on && !!t.repo" [disabled]="!t.repo" (change)="toggle(t, $any($event.target).checked)"
+                         [attr.aria-label]="'Deploy ' + t.label + ' on push'">
+                  <span></span>
+                </label>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Recent pushes</h3>
+    @if (!i.recent.length) {
+      <p class="faint">None yet.</p>
+    } @else {
+      <ul class="set-recent">
+        @for (r of i.recent; track r.at) {
+          <li>
+            <span class="meta">{{ when(r.at) }}</span>
+            <span><code>{{ r.repo ?? '?' }}</code> {{ r.commit }} {{ r.message }}</span>
+            <span class="set-what">
+              @for (s of r.started; track s.target) {
+                <span class="pill" [class.ok]="s.job" [class.bad]="s.error">{{ name(s.target) }}{{ s.queued ? ' (waiting)' : '' }}{{ s.error ? ': ' + s.error : '' }}</span>
+              }
+              @if (r.note) { <span class="faint">{{ r.note }}</span> }
+            </span>
+          </li>
+        }
+      </ul>
+    }
+  }
+  <div class="card-actions">
+    <button class="btn small ghost" (click)="newSecret()">Make a new secret…</button>
+  </div>
+</section>

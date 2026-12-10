@@ -1,3 +1,5 @@
 flask>=3.0
 gunicorn>=23
 qrcode>=8
+pywebpush>=2.0
+webauthn>=2.0

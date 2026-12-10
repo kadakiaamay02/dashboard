@@ -5,6 +5,7 @@ import { Jobs } from '../jobs.service';
 import { Site, SiteStatus } from '../models';
 import { Toast } from '../toast.service';
 import { Dialog } from '../dialog/dialog.service';
+import { UptimeStrip } from '../uptime/uptime-strip';
 
 interface Row {
   site: Site;
@@ -18,7 +19,7 @@ interface Row {
 
 @Component({
   selector: 'app-sites-table',
-  imports: [RouterLink],
+  imports: [RouterLink, UptimeStrip],
   templateUrl: './sites-table.html',
 })
 export class SitesTable {
@@ -27,6 +28,11 @@ export class SitesTable {
   private toast = inject(Toast);
   private dialog = inject(Dialog);
   readonly menuFor = signal<string | null>(null);
+  readonly uptime = this.api.uptime;
+  private timer = setInterval(() => this.api.loadUptime(), 150_000);
+
+  constructor() { this.api.loadUptime(); }
+  ngOnDestroy() { clearInterval(this.timer); }
 
   readonly rows = computed<Row[]>(() => {
     const st = this.api.state();

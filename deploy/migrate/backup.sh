@@ -12,8 +12,20 @@
 # nvm's Node, caches, Ollama.
 #
 # The file holds secrets (private keys, .env files): keep it private and delete it when you're done.
+#
+# The dashboard's nightly backups use the same script, streamed over SSH, in two parts that it puts together
+# on its backup drive into the same file this makes (so restore.sh works on those too):
+#     backup.sh --part inventory   the inventory and database copies, as a tar on stdout
+#     backup.sh --part files       the files, as files.tar.gz on stdout
+# Nothing is written to this Pi's own card then, and the messages go to stderr.
 {
 set -euo pipefail
+PART=""
+if [ "${1:-}" = "--part" ]; then
+  PART="${2:-}"
+  case "$PART" in inventory|files) ;; *) echo "usage: backup.sh [--part inventory|files]" >&2; exit 2 ;; esac
+  exec 3>&1 1>&2                       # stdout carries the data; every message goes to stderr
+fi
 
 step() { echo; echo "==> $*"; }
 ok()   { echo "  ✓ $*"; }
@@ -30,12 +42,17 @@ ME="$(id -un)"
 HOST="$(hostname)"
 STAMP="$(date '+%Y%m%d-%H%M')"
 ROOT="$HOME/pi-migration"
+if [ -n "$PART" ]; then
+  ROOT="$(mktemp -d /var/tmp/pi-backup.XXXXXX)"     # small: inventory and database copies only
+  trap 'rm -rf "$ROOT"' EXIT
+fi
 OUT="webpi-backup-$HOST-$STAMP"
 W="$ROOT/$OUT"
 INV="$W/inventory"
 mkdir -p "$INV/venvs" "$W/sqlite"
 chmod 700 "$ROOT"
 
+if [ "$PART" != files ]; then
 # ------------------------------------------------------------------ inventory
 step "Taking stock of this Pi"
 PRETTY_NAME="$(. /etc/os-release && echo "$PRETTY_NAME")"     # in a subshell: os-release sets NAME, VERSION...
@@ -153,6 +170,8 @@ while read -r g; do
 done < <(find "$HOME" -maxdepth 4 -name .git -type d -not -path '*/node_modules/*' 2>/dev/null | sort)
 ok "Git repos: $(awk -F'\t' '{n=split($1,a,"/"); printf "%s ", a[n]}' "$INV/repos.tsv")"
 
+fi   # inventory
+
 # Python virtual environments: left out of the archive (32-bit), rebuilt from this list
 EXCLUDES=()
 : > "$INV/venvs.tsv"
@@ -170,6 +189,7 @@ while read -r cfg; do
 done < <(find "$HOME" /root -maxdepth 5 -name pyvenv.cfg -not -path '*/node_modules/*' 2>/dev/null | sort)
 ok "Python environments to rebuild: $(cut -f1 "$INV/venvs.tsv" | sed "s#$HOME#~#" | paste -sd' ' || true)"
 
+if [ "$PART" != files ]; then
 # SQLite databases: a consistent copy even if an app is writing to it right now
 dbs=0
 while read -r db; do
@@ -185,6 +205,13 @@ done < <(find "$HOME" -maxdepth 4 -type f \( -name '*.db' -o -name '*.sqlite' -o
 ok "SQLite databases copied safely: $dbs"
 
 du -xh --max-depth=2 "$HOME" 2>/dev/null | sort -h | tail -15 > "$INV/home-sizes.txt" || true
+fi   # databases
+
+if [ "$PART" = inventory ]; then
+  tar -cf - -C "$ROOT" "$OUT" >&3
+  ok "Inventory sent"
+  exit 0
+fi
 
 # ------------------------------------------------------------------ archive
 step "Packing the files (this takes a few minutes)"
@@ -199,6 +226,15 @@ EXCLUDES+=(--exclude=node_modules --exclude=.npm --exclude="$HOME/.nvm" --exclud
            --exclude=__pycache__ --exclude="$ROOT" --exclude="$HOME/.local/share/Trash" --exclude=.vscode-server
            --exclude="$HOME/.ollama" --exclude=/root/.ollama --exclude="$HOME/.local/lib" --exclude=/root/.local/lib
            --exclude=.rustup --exclude=.cargo --exclude=.bun --exclude=.local/share/uv --exclude=.gradle --exclude=go/pkg)
+if [ "$PART" = files ]; then                     # straight to stdout, gently: this runs at night next to live sites
+  set +e
+  nice -n 19 ionice -c3 sudo -n tar --numeric-owner --acls --xattrs --warning=no-file-changed --ignore-failed-read \
+    -czf - "${EXCLUDES[@]}" "${PATHS[@]}" 2> >(grep -v 'Removing leading' >&2) >&3
+  rc=$?
+  [ "$rc" -le 1 ] || die "Packing failed (tar exit $rc)"
+  ok "Files sent"
+  exit 0
+fi
 set +e
 sudo -n tar --numeric-owner --acls --xattrs --warning=no-file-changed --ignore-failed-read \
   -czf "$W/files.tar.gz" "${EXCLUDES[@]}" "${PATHS[@]}" 2> "$INV/tar-warnings.txt"

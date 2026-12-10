@@ -10,16 +10,19 @@ a signed-in session (password + authenticator code, see auth.py / manage.py).
 """
 import collections
 import concurrent.futures as cf
+import hashlib
 import datetime as dt
 import json
 import os
 import queue
 import re
 import shlex
+import shutil
 import socket
 import ssl
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.error
@@ -30,18 +33,25 @@ from datetime import timedelta
 from pathlib import Path
 
 from flask import Flask, Response, abort, jsonify, request, session
+from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import ai
 import auth
+import autodeploy
+import backups
 import fixes
+import push
+import sessions
 import streams
+import uptime
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get("DASHBOARD_CONFIG", ROOT / "config.json"))
 EXAMPLE_PATH = ROOT / "config.example.json"
 REMOTE = ROOT / "remote"
 LOG_DIR = ROOT / "logs"
+DATA_DIR = ROOT / "data"        # settings the dashboard makes itself (webhook secret, phones, devices); git-ignored
 PORT = int(os.environ.get("DASHBOARD_PORT", "8765"))
 REFRESH_SECS = 30
 DOMAIN_RE = re.compile(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$")
@@ -118,11 +128,11 @@ def ssh_base(cfg, pi):
     return cmd
 
 
-def script_cmd(cfg, pi, script, args=()):
+def script_cmd(cfg, pi, script, args=(), path=None):
     """SSH command that uploads a local script through stdin and runs it with bash."""
     quoted = " ".join(shlex.quote(str(a)) for a in args)
     remote = f'f=$(mktemp) && cat > "$f" && bash "$f" {quoted}; rc=$?; rm -f "$f"; exit $rc'
-    body = (REMOTE / script).read_bytes().replace(b"\r\n", b"\n")   # survive a Windows CRLF checkout
+    body = (path or REMOTE / script).read_bytes().replace(b"\r\n", b"\n")   # survive a Windows CRLF checkout
     return ssh_base(cfg, pi) + [remote], body
 
 
@@ -198,6 +208,31 @@ class Job:
                 self.log(f"✗ {hint}")
         return rc
 
+    def run_to_file(self, cmd, stdin, path, timeout=3 * 3600):
+        """Run a command whose stdout is data (a backup): stdout goes to `path`, stderr lines into the job."""
+        with open(path, "wb") as out:
+            try:
+                p = subprocess.Popen(cmd, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                     stdout=out, stderr=subprocess.PIPE, **POPEN_FLAGS)
+            except FileNotFoundError:
+                self.log("✗ Can't run ssh.")
+                return 127
+            if stdin is not None:
+                def feed():
+                    try:
+                        p.stdin.write(stdin)
+                        p.stdin.close()
+                    except OSError:
+                        pass
+                threading.Thread(target=feed, daemon=True).start()
+            killer = threading.Timer(timeout, p.kill)
+            killer.start()
+            for raw in iter(p.stderr.readline, b""):
+                self.log("  " + raw.decode("utf-8", "replace"))
+            rc = p.wait()
+            killer.cancel()
+        return rc
+
     def finish(self, rc):
         with self.cond:
             self.rc = rc
@@ -245,6 +280,10 @@ def start_job(title, target, fn, lock_key=None):
         finally:
             job.log("✓ Finished" if rc == 0 else f"✗ Failed (exit code {rc})")
             job.finish(rc)
+            try:
+                push.deploy_finished(title, target, rc)
+            except Exception as e:
+                print("notifications:", e, file=sys.stderr)
             threading.Thread(target=refresh_all, daemon=True).start()
 
     threading.Thread(target=wrapper, daemon=True).start()
@@ -354,14 +393,45 @@ def refresh_all():
             STATUS["api"] = api.result() if api else None
         STATUS["public_ips"] = pub
         STATUS["refreshed"] = time.time()
+        record_uptime(cfg)
+        try:
+            push.check(cfg, STATUS)
+        except Exception as e:
+            print("notifications:", e, file=sys.stderr)
     finally:
         _refresh_lock.release()
 
 
+def record_uptime(cfg):
+    """One row per website, Pi and the API in logs/uptime.db (uptime.py)."""
+    rows = []
+    for k, st in STATUS["sites"].items():
+        h = st.get("https") or {}
+        rows.append((f"site:{k}", st.get("up"), h.get("ms"), h.get("code")))
+    for k, st in STATUS["pis"].items():
+        rows.append((f"pi:{k}", st.get("online"), st.get("ssh_ms"), None))
+    a = STATUS.get("api")
+    if a is not None:
+        rows.append(("api", bool(a.get("code")) and a["code"] < 400, a.get("ms"), a.get("code")))
+    try:
+        uptime.record(rows)
+    except Exception as e:
+        print("uptime record failed:", e, file=sys.stderr)
+
+
+def refresh_pi(cfg, pi):
+    """Check one Pi again now (after an action on it), without waiting for the next round."""
+    STATUS["pis"] = {**STATUS["pis"], pi["id"]: pi_status(cfg, pi)}
+
+
 def refresher():
+    pruned = 0
     while True:
         try:
             refresh_all()
+            if time.time() - pruned > 6 * 3600:
+                uptime.prune()
+                pruned = time.time()
         except Exception as e:
             print("refresh failed:", e, file=sys.stderr)
         time.sleep(REFRESH_SECS)
@@ -394,11 +464,16 @@ def allowed_hosts():
 
 def signed_in():
     data = auth.load()
-    return bool(data and session.get("user") == data["username"]
-                and session.get("v") == data.get("session_version", 1))
+    if not (data and session.get("user") == data["username"] and session.get("v") == data.get("session_version", 1)):
+        return False
+    sid = session.get("sid")
+    if not sid:          # signed in before devices were listed: list this one now rather than sign it out
+        session["sid"] = sessions.start(client_ip(), request.headers.get("User-Agent"), "password")
+        return True
+    return sessions.valid(sid, client_ip())      # signed out from another device -> no longer valid
 
 
-OPEN_ENDPOINTS = {"login", "session_info", "health"}
+OPEN_ENDPOINTS = {"login", "session_info", "health", "github_hook", "passkey_login_options", "passkey_login_verify"}     # github_hook checks GitHub's signature
 
 
 @app.before_request
@@ -409,7 +484,8 @@ def guard():
         abort(403, "Unknown host")
     # Changes need a header other websites can't send (and the cookie is SameSite=Strict),
     # so a page you visit elsewhere can never make the dashboard deploy or reboot something.
-    if request.method not in ("GET", "HEAD") and request.headers.get("X-Dashboard") != "1":
+    if request.method not in ("GET", "HEAD") and request.headers.get("X-Dashboard") != "1" \
+            and request.endpoint != "github_hook":
         abort(403, "Missing X-Dashboard header")
     if request.endpoint not in OPEN_ENDPOINTS and not signed_in():
         abort(401, "Please sign in")
@@ -466,16 +542,22 @@ def login():
         audit(f"LOGIN FAILED (user={str(body.get('username', ''))[:30]!r})")
         abort(401, "Wrong username, password or code.")
     auth.clear_failures(ip)
+    return finish_login(data, "password")
+
+
+def finish_login(data, how):
     session.clear()
     session.permanent = True
-    session.update(user=data["username"], v=data.get("session_version", 1))
-    audit("login")
+    session.update(user=data["username"], v=data.get("session_version", 1),
+                   sid=sessions.start(client_ip(), request.headers.get("User-Agent"), how))
+    audit(f"login ({how})")
     return jsonify(authenticated=True, user=data["username"])
 
 
 @app.post("/api/logout")
 def logout():
     audit("logout")
+    sessions.end(session.get("sid"))
     session.clear()
     return jsonify(ok=True)
 
@@ -492,7 +574,9 @@ def state():
     cfg = load_config()
     with _jobs_lock:
         jobs = [JOBS[j].summary() for j in reversed(JOB_ORDER) if j in JOBS][:15]
+    bk = backups.load()
     return jsonify(config=cfg, status=STATUS, jobs=jobs, user=session.get("user"),
+                   backups={k: v for k, v in bk["last"].items()} if bk.get("used") else None,
                    problems=fixes.problems(cfg, STATUS) if STATUS.get("refreshed") else [])
 
 
@@ -504,15 +588,18 @@ def refresh_now():
 
 # --------------------------------------------------------------------------- Pi actions
 
-@app.post("/api/pis/<pi_id>/deploy")
-def deploy_pi(pi_id):
-    cfg = load_config()
+def pi_deploy_job(cfg, pi_id, title=None):
     pi = find_pi(cfg, pi_id)
     command = (pi.get("deploy") or "").strip()
     if not command:
         abort(400, f"No deploy command set for {pi['name']}. Add one in its settings.")
     cmd, _ = shell_cmd(cfg, pi, command)
-    return jsonify(start_job(f"Deploy: {command}", pi["name"], lambda job: job.run(cmd), pi_id).summary())
+    return start_job(title or f"Deploy: {command}", pi["name"], lambda job: job.run(cmd), pi_id)
+
+
+@app.post("/api/pis/<pi_id>/deploy")
+def deploy_pi(pi_id):
+    return jsonify(pi_deploy_job(load_config(), pi_id).summary())
 
 
 @app.post("/api/pis/<pi_id>/services/list")
@@ -572,6 +659,23 @@ def upgrade_pi(pi_id):
     pi = find_pi(cfg, pi_id)
     cmd, stdin = script_cmd(cfg, pi, "apt-upgrade.sh")
     return jsonify(start_job("Install updates", pi["name"], lambda job: job.run(cmd, stdin, timeout=3600), pi_id).summary())
+
+
+@app.post("/api/pis/<pi_id>/auto-updates")
+def pi_auto_updates(pi_id):
+    """Turn automatic security updates on or off (remote/auto-updates.sh)."""
+    cfg = load_config()
+    pi = find_pi(cfg, pi_id)
+    on = bool((request.get_json(force=True) or {}).get("on"))
+    cmd, stdin = script_cmd(cfg, pi, "auto-updates.sh", ["on" if on else "off"])
+
+    def run(job):
+        rc = job.run(cmd, stdin, timeout=900)
+        threading.Thread(target=refresh_pi, args=(cfg, pi), daemon=True).start()
+        return rc
+
+    audit(f"automatic updates {'on' if on else 'off'} for {pi['name']}")
+    return jsonify(start_job(f"Automatic updates {'on' if on else 'off'}", pi["name"], run, pi_id).summary())
 
 
 @app.post("/api/pis/<pi_id>/command")
@@ -810,16 +914,49 @@ def add_site():
     return jsonify(start_job(f"Add site {domain}", domain, run, pi_id).summary())
 
 
-@app.post("/api/sites/<domain>/deploy")
-def deploy_site(domain):
-    cfg = load_config()
+def site_deploy_job(cfg, domain, title=None, check=False):
+    """Deploy a site. check: afterwards make sure it answers, and roll back to the previous version if it
+    answered before and doesn't now (auto-deploys do this; you're not there to notice)."""
     site = find_site(cfg, domain)
     pi = find_pi(cfg, site["pi"])
     if site.get("deploy_command"):
         cmd, stdin = shell_cmd(cfg, pi, site["deploy_command"])
     else:
         cmd, stdin = script_cmd(cfg, pi, "site-deploy.sh", [domain])
-    return jsonify(start_job(f"Deploy {domain}", domain, lambda job: job.run(cmd, stdin), site["pi"]).summary())
+    was_up = (STATUS["sites"].get(domain) or {}).get("up")
+
+    def run(job):
+        rc = job.run(cmd, stdin)
+        if rc != 0 or not check or not was_up or site.get("deploy_command"):
+            return rc
+        job.log("==> Checking the site answers")
+        for _ in range(4):
+            time.sleep(5)
+            r = http_check(f"https://{domain}/")
+            if (r["code"] or 0) in range(200, 400):
+                job.log(f"  ✓ {domain} answers {r['code']} in {r['ms']} ms")
+                return 0
+        job.log(f"  ✗ {domain} doesn't answer after the deploy ({r['code'] or r['error']}). Rolling back.")
+        try:
+            info = run_py(cfg, pi, "site.py", [domain], sudo=True, timeout=45)
+            rel = sorted(info.get("releases") or [], key=lambda x: -x.get("mtime", 0))
+        except RemoteError as e:
+            job.log(f"  ✗ Couldn't list the earlier versions: {e}")
+            return 4
+        if not rel:
+            job.log("  ✗ There's no earlier version to roll back to.")
+            return 4
+        cmd2, stdin2 = script_cmd(cfg, pi, "site-action.sh", ["rollback", domain, rel[0]["name"]])
+        job.run(cmd2, stdin2)
+        job.log(f"  ↩ Rolled back to {rel[0]['name']}. The push is still on GitHub; fix it and push again.")
+        return 5
+
+    return start_job(title or f"Deploy {domain}", domain, run, site["pi"])
+
+
+@app.post("/api/sites/<domain>/deploy")
+def deploy_site(domain):
+    return jsonify(site_deploy_job(load_config(), domain).summary())
 
 
 @app.post("/api/sites/<domain>/https")
@@ -1348,6 +1485,558 @@ def ai_explain():
     return stream_answer(cfg, ai.EXPLAIN_SYSTEM, f"{head}\n\nOutput:\n{text}", what)
 
 
+# ------------------------------------------------------------------ deploy on push (see autodeploy.py)
+
+autodeploy.init(DATA_DIR / "autodeploy.json")
+push.init(DATA_DIR / "push.json")
+
+
+@app.post("/api/hooks/github")
+def github_hook():
+    """GitHub calls this on every push. Open to the internet, so it trusts nothing but the signature."""
+    body = request.get_data(cache=True, as_text=False)
+    if len(body) > 5_000_000:
+        abort(413, "Too big")
+    if not autodeploy.signature_ok(body, request.headers.get("X-Hub-Signature-256")):
+        time.sleep(0.5)
+        abort(401, "Bad signature")
+    event = request.headers.get("X-GitHub-Event", "")
+    if event == "ping":
+        return jsonify(ok=True, pong=True)
+    if event != "push":
+        return jsonify(ok=True, ignored=event)
+    try:
+        p = json.loads(body)
+    except ValueError:
+        abort(400, "Not JSON")
+    repo = autodeploy.repo_name((p.get("repository") or {}).get("full_name") or "")
+    branch = (p.get("repository") or {}).get("default_branch") or "main"
+    head = p.get("head_commit") or {}
+    sha, msg = (p.get("after") or "")[:7], (head.get("message") or "").splitlines()[0][:80] if head else ""
+    if p.get("deleted") or p.get("ref") != f"refs/heads/{branch}":
+        autodeploy.remember({"repo": repo, "ref": p.get("ref"), "commit": sha, "started": [], "note": f"not {branch}, ignored"})
+        return jsonify(ok=True, ignored=p.get("ref"))
+    cfg = load_config()
+    keys, off = autodeploy.matching(cfg, repo)
+    started = [auto_deploy(cfg, k, sha, msg) for k in keys]
+    note = "" if keys else f"auto-deploy is off for {', '.join(k.split(':', 1)[1] for k in off)}" if off \
+        else "no site or Pi is set up from this repo"
+    autodeploy.remember({"repo": repo, "ref": p.get("ref"), "commit": sha, "message": msg, "started": started, "note": note})
+    return jsonify(ok=True, started=started), 202
+
+
+def auto_deploy(cfg, key, sha, msg):
+    """Start one auto-deploy. If that site or Pi is busy, wait for it (up to 30 minutes) and then start."""
+    kind, _, ident = key.partition(":")
+    title = f"Auto-deploy {ident if kind == 'site' else find_pi(cfg, ident)['name']} · {sha} {msg}".strip()
+
+    def go():
+        return site_deploy_job(cfg, ident, title, check=True) if kind == "site" else pi_deploy_job(cfg, ident, title)
+
+    try:
+        return {"target": key, "job": go().id}
+    except HTTPException as e:
+        if e.code != 409:
+            return {"target": key, "error": e.description}
+
+    def later():
+        for _ in range(360):
+            time.sleep(5)
+            try:
+                go()
+                return
+            except HTTPException as e:
+                if e.code != 409:
+                    return
+    threading.Thread(target=later, daemon=True).start()
+    return {"target": key, "queued": True}
+
+
+@app.get("/api/autodeploy")
+def autodeploy_info():
+    cfg = load_config()
+    d = autodeploy.load()
+    off = set(d.get("off") or [])
+    domain = cfg.get("domain") or request.host
+    return jsonify(
+        url=f"https://{domain}/api/hooks/github", has_secret=bool(d.get("secret")),
+        targets=[{"key": k, "label": label, "repo": autodeploy.repo_of(cfg, k, d), "on": k not in off}
+                 for k, label in autodeploy.targets(cfg)],
+        recent=(d.get("recent") or [])[:15], discovered=d.get("discovered"))
+
+
+@app.post("/api/autodeploy/secret")
+def autodeploy_secret():
+    """Show the secret (making one the first time). new=true replaces it; GitHub then needs the new one."""
+    new = bool((request.get_json(force=True, silent=True) or {}).get("new"))
+    audit("auto-deploy: " + ("new webhook secret" if new else "show webhook secret"))
+    return jsonify(secret=autodeploy.new_secret() if new else autodeploy.secret())
+
+
+@app.post("/api/autodeploy/toggle")
+def autodeploy_toggle():
+    body = request.get_json(force=True) or {}
+    key, on = str(body.get("key", "")), bool(body.get("on"))
+    if key not in {k for k, _ in autodeploy.targets(load_config())}:
+        abort(400, "Unknown site or Pi")
+
+    def f(d):
+        off = set(d.get("off") or [])
+        (off.discard if on else off.add)(key)
+        d["off"] = sorted(off)
+    autodeploy.update(f)
+    audit(f"auto-deploy {'on' if on else 'off'} for {key}")
+    return jsonify(ok=True)
+
+
+@app.post("/api/autodeploy/discover")
+def autodeploy_discover():
+    """Find each site's and Pi's GitHub repo from its checkout's git remote."""
+    cfg = load_config()
+
+    def remote_in(pi, command):
+        """The repo of the folder a deploy command cds into."""
+        folder = autodeploy.deploy_dir(command)
+        if not folder or not re.match(r"^[~\w./-]+$", folder):
+            return None
+        try:
+            r = subprocess.run(ssh_base(cfg, pi) + [f"git -C {folder} remote get-url origin"], capture_output=True,
+                               timeout=20, **POPEN_FLAGS)
+            return autodeploy.repo_name(r.stdout.decode().strip()) if r.returncode == 0 else None
+        except subprocess.TimeoutExpired:
+            return None
+
+    def site_repo(s):
+        pi = find_pi(cfg, s["pi"])
+        if s.get("deploy_command"):                    # e.g. the dashboard itself: cd ~/dashboard && ./deploy.sh
+            return remote_in(pi, s["deploy_command"])
+        try:
+            return autodeploy.repo_name((run_py(cfg, pi, "site.py", [s["domain"]], sudo=True, timeout=45)
+                                         .get("git") or {}).get("remote"))
+        except Exception:
+            return None
+
+    def pi_repo(p):
+        return remote_in(p, p.get("deploy"))
+
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        found = {f"site:{s['domain']}": ex.submit(site_repo, s) for s in cfg["sites"]}
+        found.update({f"pi:{p['id']}": ex.submit(pi_repo, p) for p in cfg["pis"] if (p.get("deploy") or "").strip()})
+        found = {k: f.result() for k, f in found.items()}
+
+    def save(d):
+        d["repos"] = {**(d.get("repos") or {}), **{k: v for k, v in found.items() if v}}
+        d["discovered"] = time.time()
+    autodeploy.update(save)
+    return autodeploy_info()
+
+
+# ------------------------------------------------------------------ phone notifications (see push.py)
+
+@app.get("/api/push")
+def push_info():
+    d = push.load()
+    on = push.events_on(d)
+    return jsonify(public_key=push.public_key(), events=[{"key": k, "label": v, "on": on[k]} for k, v in push.EVENTS.items()],
+                   devices=[{"endpoint": s["endpoint"], "label": s["label"], "created": s["created"]} for s in d.get("subs") or []])
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe():
+    body = request.get_json(force=True) or {}
+    try:
+        push.subscribe(body.get("subscription"), body.get("label"))
+    except ValueError as e:
+        abort(400, str(e))
+    email = load_config().get("letsencrypt_email")
+    if email:
+        push.update(lambda d: d.__setitem__("contact", f"mailto:{email}"))
+    audit(f"notifications on for {str(body.get('label'))[:40]}")
+    return push_info()
+
+
+@app.post("/api/push/unsubscribe")
+def push_unsubscribe():
+    push.unsubscribe(str((request.get_json(force=True) or {}).get("endpoint", "")))
+    audit("notifications off for a device")
+    return push_info()
+
+
+@app.post("/api/push/events")
+def push_events():
+    body = request.get_json(force=True) or {}
+    key, on = str(body.get("key")), bool(body.get("on"))
+    if key not in push.EVENTS:
+        abort(400, "Unknown kind of notification")
+    push.update(lambda d: d.setdefault("events", {}).__setitem__(key, on))
+    return push_info()
+
+
+@app.post("/api/push/test")
+def push_test():
+    n = push.send("Notifications work", "This is how a problem will look. Tap to open the dashboard.", "/", "test", wait=True)
+    if not n:
+        abort(502, "No device got it. Turn notifications on again on your phone.")
+    return jsonify(sent=n)
+
+
+# ------------------------------------------------------------------ nightly backups (see backups.py)
+
+backups.init(DATA_DIR / "backups.json")
+BACKUP_SCRIPT = ROOT.parent / "deploy" / "migrate" / "backup.sh"
+
+
+def backup_job(cfg, pi, why="by hand"):
+    """Back up one Pi onto the drive: the two parts of backup.sh over SSH, put together into one file."""
+
+    def run(job):
+        ok, err = backups.ready()
+        if not ok:
+            job.log(f"✗ {err}")
+            backups.record(pi["id"], {"ok": False, "error": err})
+            return 2
+        t0 = time.time()
+        dest = Path(backups.MOUNT) / pi["id"]
+        stage = Path(backups.MOUNT) / ".staging" / f"{pi['id']}-{int(t0)}"
+        dest.mkdir(parents=True, exist_ok=True)
+        stage.mkdir(parents=True, exist_ok=True)
+        prev = (backups.files(pi["id"]) or [{}])[0].get("size") or 0
+        free = shutil.disk_usage(backups.MOUNT).free
+        if prev and free < prev * 2.2:            # the parts, then the finished file
+            gone = backups.prune(pi["id"], max(1, backups.load()["keep"] - 1))
+            if gone:
+                job.log(f"  Made room by deleting the oldest backup: {', '.join(gone)}")
+        try:
+            job.log("==> Inventory and database copies")
+            cmd, stdin = script_cmd(cfg, pi, None, ["--part", "inventory"], path=BACKUP_SCRIPT)
+            rc = job.run_to_file(cmd, stdin, stage / "inventory.tar", timeout=1800)
+            if rc != 0:
+                raise RuntimeError(f"the inventory part failed (exit {rc})")
+            with tarfile.open(stage / "inventory.tar") as t:
+                names = t.getnames()
+                top = names[0].split("/")[0] if names else ""
+                # only plain files and folders, all inside one folder with a backup's name
+                if not backups.NAME_RE.match(top + ".tar") or any(
+                        n.split("/")[0] != top or ".." in n.split("/") or n.startswith("/") for n in names) or \
+                        any(not (m.isfile() or m.isdir()) for m in t.getmembers()):
+                    raise RuntimeError("the inventory came back in an unexpected shape")
+                t.extractall(stage)
+            (stage / "inventory.tar").unlink()
+            job.log("==> Files (this takes a while)")
+            cmd, stdin = script_cmd(cfg, pi, None, ["--part", "files"], path=BACKUP_SCRIPT)
+            rc = job.run_to_file(cmd, stdin, stage / top / "files.tar.gz")
+            if rc != 0:
+                raise RuntimeError(f"the files part failed (exit {rc})")
+            shutil.copy(BACKUP_SCRIPT, stage / top / "backup.sh")
+            job.log("==> Putting it together on the drive")
+            final = dest / f"{top}.tar"
+            r = subprocess.run(["tar", "-cf", str(final) + ".part", "-C", str(stage), top], capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError(f"tar failed: {r.stderr.strip()[:200]}")
+            os.replace(str(final) + ".part", final)
+            h = hashlib.sha256()
+            with open(final, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            (dest / f"{top}.tar.sha256").write_text(f"{h.hexdigest()}  {top}.tar\n")
+            size = final.stat().st_size
+            gone = backups.prune(pi["id"], backups.load()["keep"])
+            secs = round(time.time() - t0)
+            job.log(f"  ✓ {final.name}, {size / 1e6:,.0f} MB, in {secs // 60} min {secs % 60} s"
+                    + (f". Deleted the oldest: {', '.join(gone)}" if gone else ""))
+            backups.record(pi["id"], {"ok": True, "size": size, "file": final.name, "seconds": secs, "why": why})
+            return 0
+        except Exception as e:
+            job.log(f"  ✗ {e}")
+            backups.record(pi["id"], {"ok": False, "error": str(e)[:300], "why": why})
+            push.send(f"Backup of {pi['name']} failed", str(e)[:150], "/settings#backups", f"backup:{pi['id']}", "backup_failed")
+            return 3
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+
+    return start_job(f"Back up {pi['name']}", pi["name"], run, pi["id"])
+
+
+def backup_scheduler():
+    """Once a night (backups.json "time", default 03:30): every Pi in turn, one at a time."""
+    while True:
+        time.sleep(60)
+        try:
+            now = dt.datetime.now()
+            if not backups.load().get("used") or not backups.due(now):
+                continue
+            backups.mark_night(now)
+            cfg = load_config()
+            off = set(backups.load()["off"])
+            for pi in cfg["pis"]:
+                if pi["id"] in off or not (STATUS["pis"].get(pi["id"]) or {}).get("online"):
+                    if pi["id"] not in off:
+                        backups.record(pi["id"], {"ok": False, "error": "offline at backup time", "why": "nightly"})
+                    continue
+                for _ in range(120):                  # wait if it's busy with something else
+                    try:
+                        job = backup_job(cfg, pi, "nightly")
+                        break
+                    except HTTPException:
+                        time.sleep(30)
+                else:
+                    continue
+                with job.cond:
+                    while job.rc is None:
+                        job.cond.wait(30)
+        except Exception as e:
+            print("backup scheduler:", e, file=sys.stderr)
+
+
+def web_pi(cfg):
+    return find_pi(cfg, cfg.get("web_pi") or cfg["pis"][0]["id"])
+
+
+def drive_script(cfg, *args):
+    """Run usb-drive.sh on the web Pi and return its JSON."""
+    cmd, stdin = script_cmd(cfg, web_pi(cfg), "usb-drive.sh", list(args))
+    r = subprocess.run(cmd, input=stdin, capture_output=True, timeout=60, **POPEN_FLAGS)
+    try:
+        return json.loads(r.stdout.decode().strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RemoteError((r.stderr.decode().strip().splitlines() or ["usb-drive.sh gave no answer"])[-1])
+
+
+@app.get("/api/backups")
+def backups_info():
+    cfg = load_config()
+    d = backups.load()
+    try:
+        drive = drive_script(cfg, "status")
+    except (RemoteError, subprocess.TimeoutExpired) as e:
+        drive = {"mounted": False, "error": str(e)}
+    pis = [{"id": p["id"], "name": p["name"], "on": p["id"] not in d["off"], "last": d["last"].get(p["id"]),
+            "files": backups.files(p["id"])[:10]} for p in cfg["pis"]]
+    return jsonify(drive=drive, time=d["time"], keep=d["keep"], pis=pis, used=bool(d.get("used")))
+
+
+@app.post("/api/backups/drives")
+def backups_drives():
+    try:
+        return jsonify(drive_script(load_config(), "list"))
+    except (RemoteError, subprocess.TimeoutExpired) as e:
+        abort(502, f"Couldn't list the USB drives: {e}")
+
+
+@app.post("/api/backups/drive")
+def backups_use_drive():
+    """Use a USB partition for backups (mount it), or format it first (erases it)."""
+    body = request.get_json(force=True) or {}
+    cfg = load_config()
+    if body.get("format"):
+        dev = str(body.get("path", ""))
+        if not re.match(r"^/dev/(sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?)$", dev):
+            abort(400, "That isn't a USB drive")
+        args, title = ["format", dev], f"Format {dev} for backups"
+    else:
+        uuid_ = str(body.get("uuid", ""))
+        if not re.match(r"^[A-Za-z0-9-]{4,64}$", uuid_):
+            abort(400, "That isn't a partition id")
+        args, title = ["use", uuid_], "Set up the backup drive"
+    pi = web_pi(cfg)
+    cmd, stdin = script_cmd(cfg, pi, "usb-drive.sh", args)
+
+    def run(job):
+        rc = job.run(cmd, stdin, timeout=600)
+        if rc == 0:
+            backups.update(lambda d: d.__setitem__("used", True))
+        return rc
+
+    audit(title)
+    return jsonify(start_job(title, pi["name"], run, pi["id"]).summary())
+
+
+@app.post("/api/backups/run")
+def backups_run():
+    """Back up one Pi now (pi), or all of them one after another."""
+    cfg = load_config()
+    pid = (request.get_json(force=True, silent=True) or {}).get("pi")
+    if pid:
+        return jsonify(backup_job(cfg, find_pi(cfg, pid)).summary())
+
+    def all_():
+        for pi in cfg["pis"]:
+            if pi["id"] in backups.load()["off"]:
+                continue
+            try:
+                job = backup_job(cfg, pi)
+            except HTTPException:
+                continue
+            with job.cond:
+                while job.rc is None:
+                    job.cond.wait(30)
+    threading.Thread(target=all_, daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.post("/api/backups/settings")
+def backups_settings():
+    body = request.get_json(force=True) or {}
+
+    def f(d):
+        if "time" in body:
+            if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", str(body["time"])):
+                abort(400, "Time looks like 03:30")
+            d["time"] = body["time"]
+        if "keep" in body:
+            d["keep"] = max(1, min(int(body["keep"]), 60))
+        if "pi" in body:
+            off = set(d["off"])
+            (off.discard if body.get("on") else off.add)(str(body["pi"]))
+            d["off"] = sorted(off)
+    backups.update(f)
+    return backups_info()
+
+
+# ------------------------------------------------------------------ passkeys and signed-in devices
+
+sessions.init(DATA_DIR / "sessions.json")
+
+
+def relying_party():
+    """Passkeys belong to one site: this host, at this exact origin (https://laezydashboard.com). The origin is
+    the browser's own (a proxy can drop the port from Host), accepted only for an allowed host, over https
+    (plain http only on localhost)."""
+    host = (request.host or "").split(":")[0].lower()
+    if host not in allowed_hosts():
+        abort(403, "Unknown host")
+    origin = request.headers.get("Origin") or f"{request.scheme}://{request.host}"
+    u = urllib.parse.urlsplit(origin)
+    if (u.hostname or "").lower() != host or not (u.scheme == "https" or (u.scheme == "http" and host in ("localhost", "127.0.0.1"))):
+        abort(403, "Passkeys only work on the dashboard's own https address")
+    return host, f"{u.scheme}://{u.netloc}"
+
+
+def _wa():
+    import webauthn
+    from webauthn.helpers import base64url_to_bytes, bytes_to_base64url, structs
+    return webauthn, base64url_to_bytes, bytes_to_base64url, structs
+
+
+@app.get("/api/account")
+def account_info():
+    data = auth.load() or {}
+    return jsonify(user=data.get("username"),
+                   passkeys=[{k: p.get(k) for k in ("id", "name", "created", "last_used", "rp_id")} for p in data.get("passkeys") or []],
+                   sessions=sessions.listing(session.get("sid")))
+
+
+@app.post("/api/passkeys/register/options")
+def passkey_register_options():
+    wa, b2, tob, st = _wa()
+    data = auth.load()
+    host, _ = relying_party()
+    opts = wa.generate_registration_options(
+        rp_id=host, rp_name="Laezy Dashboard", user_id=data["username"].encode(), user_name=data["username"],
+        user_display_name=data["username"],
+        exclude_credentials=[st.PublicKeyCredentialDescriptor(id=b2(p["id"])) for p in data.get("passkeys") or []],
+        authenticator_selection=st.AuthenticatorSelectionCriteria(
+            resident_key=st.ResidentKeyRequirement.REQUIRED, user_verification=st.UserVerificationRequirement.REQUIRED))
+    session["pk_reg"] = tob(opts.challenge)
+    return Response(wa.options_to_json(opts), mimetype="application/json")
+
+
+@app.post("/api/passkeys/register/verify")
+def passkey_register_verify():
+    wa, b2, tob, st = _wa()
+    body = request.get_json(force=True) or {}
+    host, origin = relying_party()
+    chal = session.pop("pk_reg", None)
+    if not chal:
+        abort(400, "Start again: the request expired")
+    try:
+        v = wa.verify_registration_response(credential=body.get("credential"), expected_challenge=b2(chal),
+                                            expected_origin=origin, expected_rp_id=host, require_user_verification=True)
+    except Exception as e:
+        abort(400, f"The passkey couldn't be checked: {e}")
+    name = str(body.get("name") or "Passkey").strip()[:60] or "Passkey"
+    data = auth.load()
+    data.setdefault("passkeys", []).append({"id": tob(v.credential_id), "public_key": tob(v.credential_public_key),
+                                            "sign_count": v.sign_count, "name": name, "rp_id": host,
+                                            "created": time.time(), "last_used": None})
+    auth.save(data)
+    audit(f"passkey added: {name}")
+    return account_info()
+
+
+@app.post("/api/passkeys/delete")
+def passkey_delete():
+    pid = str((request.get_json(force=True) or {}).get("id", ""))
+    data = auth.load()
+    before = len(data.get("passkeys") or [])
+    data["passkeys"] = [p for p in data.get("passkeys") or [] if p["id"] != pid]
+    if len(data["passkeys"]) == before:
+        abort(404, "No such passkey")
+    auth.save(data)
+    audit("passkey removed")
+    return account_info()
+
+
+@app.post("/api/login/passkey/options")
+def passkey_login_options():
+    wa, b2, tob, st = _wa()
+    data = auth.load()
+    if not data or not data.get("passkeys"):
+        abort(400, "No passkeys are set up yet. Sign in with your password and code, then add one in Settings.")
+    if auth.locked_out(client_ip()):
+        abort(429, "Too many failed attempts. Try again later.")
+    host, _ = relying_party()
+    opts = wa.generate_authentication_options(rp_id=host, user_verification=st.UserVerificationRequirement.REQUIRED)
+    session["pk_auth"] = tob(opts.challenge)                 # any passkey of this site will do: no username needed
+    return Response(wa.options_to_json(opts), mimetype="application/json")
+
+
+@app.post("/api/login/passkey/verify")
+def passkey_login_verify():
+    wa, b2, tob, st = _wa()
+    ip = client_ip()
+    wait = auth.locked_out(ip)
+    if wait:
+        abort(429, f"Too many failed attempts. Try again in {wait // 60 + 1} minutes.")
+    body = request.get_json(force=True) or {}
+    cred = body.get("credential") or {}
+    host, origin = relying_party()
+    chal = session.pop("pk_auth", None)
+    data = auth.load() or {}
+    pk = next((p for p in data.get("passkeys") or [] if p["id"] == cred.get("id") and p.get("rp_id", host) == host), None)
+    try:
+        if not chal or not pk:
+            raise ValueError("unknown passkey" if chal else "expired")
+        v = wa.verify_authentication_response(credential=cred, expected_challenge=b2(chal), expected_rp_id=host,
+                                              expected_origin=origin, credential_public_key=b2(pk["public_key"]),
+                                              credential_current_sign_count=pk.get("sign_count", 0), require_user_verification=True)
+    except Exception as e:
+        auth.record_failure(ip)
+        time.sleep(1)
+        audit(f"PASSKEY LOGIN FAILED ({str(e)[:60]})")
+        abort(401, "That passkey didn't work here." if pk or not chal else "Start again: the request expired.")
+    pk["sign_count"], pk["last_used"] = v.new_sign_count, time.time()
+    auth.save(data)
+    auth.clear_failures(ip)
+    return finish_login(data, f"passkey: {pk['name']}")
+
+
+@app.post("/api/account/sessions/end")
+def end_session():
+    """Sign out one device, or every device but this one (others=true)."""
+    body = request.get_json(force=True) or {}
+    if body.get("others"):
+        n = sessions.end_others(session.get("sid"))
+        audit(f"signed out {n} other device(s)")
+    else:
+        sid = str(body.get("id", ""))
+        sessions.end(sid)
+        audit("signed out a device")
+        if sid == session.get("sid"):
+            session.clear()
+    return account_info() if signed_in() else jsonify(ok=True)
+
+
 # ------------------------------------------------------------------ fix it (see fixes.py)
 
 @app.post("/api/fix/diagnose")
@@ -1369,8 +2058,11 @@ def fix_diagnose():
                 ev = {}
             else:
                 q.put(("step", {"text": f"Looking on {pi['name']}"}))
-                target = fixes.api_port(cfg) if p["kind"] == "api" else (p["target"] or "")
-                ev = run_py(cfg, pi, "fixcheck.py", [p["kind"], target] if target else [p["kind"]], sudo=True, timeout=60)
+                if p["kind"] == "api":
+                    args = [p["kind"], fixes.api_port(cfg)] + ([fixes.api_service(cfg)] if fixes.api_service(cfg) else [])
+                else:
+                    args = [p["kind"]] + ([p["target"]] if p["target"] else [])
+                ev = run_py(cfg, pi, "fixcheck.py", args, sudo=True, timeout=60)
             info = None
             if p["kind"] == "site":
                 try:
@@ -1623,10 +2315,33 @@ def build_digest_facts(cfg):
             problems.append(f"{d} has no valid HTTPS certificate")
     if cfg["sites"] and up == len(cfg["sites"]):          # any that are down are already listed above
         fine.append(f"All {up} websites are up")
+    yesterday = dt.date.today() - dt.timedelta(days=1)
+    for site in cfg["sites"]:
+        try:
+            n, mins = uptime.downtime_on(f"site:{site['domain']}", yesterday)
+        except Exception:
+            n = 0
+        if n:
+            problems.append(f"{site['domain']} was down {plural(n, 'time')} yesterday ({mins} min in all)")
     api = STATUS.get("api")
     if cfg.get("api", {}).get("url") and api is not None:
         (fine if (api.get("code") or 0) and api["code"] < 400 else problems).append(
             f"{cfg['api'].get('name', 'API')}: " + (f"answering in {api.get('ms')} ms" if api.get("code") else f"DOWN ({api.get('error')})"))
+    bk = backups.load()
+    if bk.get("used"):
+        stale = []
+        for pi in cfg["pis"]:
+            if pi["id"] in bk["off"]:
+                continue
+            last = bk["last"].get(pi["id"]) or {}
+            if not last.get("ok"):
+                problems.append(f"Backup of {pi['name']} failed: {last.get('error') or 'never ran'}")
+            elif time.time() - last.get("at", 0) > 48 * 3600:
+                stale.append(pi["name"])
+        if stale:
+            problems.append(f"No backup in over 2 days of: {', '.join(stale)}")
+        elif not any(not (bk["last"].get(p["id"]) or {}).get("ok") for p in cfg["pis"] if p["id"] not in bk["off"]):
+            fine.append("Every Pi was backed up in the last 2 days")
     jobs_bad, jobs_ok = recent_job_facts()
     return problems + alarm_bad + jobs_bad, alarm_ok + jobs_ok + fine
 
@@ -1811,6 +2526,28 @@ def get_digest():
                     "printed": last_print() or None})
 
 
+@app.get("/api/uptime")
+def uptime_summary():
+    """30 days of history for every website, Pi and the API: per day, overall, and the outages."""
+    cfg = load_config()
+    days = max(1, min(int(request.args.get("days", 30)), 35))
+    keys = [f"site:{s['domain']}" for s in cfg["sites"]] + [f"pi:{p['id']}" for p in cfg["pis"]] + \
+           (["api"] if cfg.get("api", {}).get("url") else [])
+    return jsonify(days=days, items=uptime.summary(keys, days))
+
+
+@app.get("/api/uptime/series")
+def uptime_series():
+    """Response time and uptime for one key over the last hours (default a week, hourly)."""
+    cfg = load_config()
+    key = request.args.get("key", "")
+    known = {f"site:{s['domain']}" for s in cfg["sites"]} | {f"pi:{p['id']}" for p in cfg["pis"]} | {"api"}
+    if key not in known:
+        abort(404, "Unknown key")
+    hours = max(1, min(int(request.args.get("hours", 168)), 35 * 24))
+    return jsonify(uptime.series(key, hours, buckets=min(hours, 168) if hours > 48 else hours * 4))
+
+
 @app.post("/api/ai/digest/print")
 def reprint_digest():
     rec = latest_digest()
@@ -1964,8 +2701,11 @@ def start_background():
     if not _started.is_set():
         _started.set()
         load_config()
+        LOG_DIR.mkdir(exist_ok=True)
+        uptime.init(LOG_DIR / "uptime.db")
         threading.Thread(target=refresher, daemon=True).start()
         threading.Thread(target=digest_scheduler, daemon=True).start()
+        threading.Thread(target=backup_scheduler, daemon=True).start()
 
 
 def main():

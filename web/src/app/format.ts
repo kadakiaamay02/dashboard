@@ -29,3 +29,12 @@ export function level(pct: number | null | undefined): 'ok' | 'warn' | 'bad' {
   if (pct == null) return 'ok';
   return pct >= 85 ? 'bad' : pct >= 70 ? 'warn' : 'ok';
 }
+
+/** 1234567 -> "1.2 MB" */
+export function bytes(n: number | null | undefined): string {
+  if (n == null) return '–';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
+}

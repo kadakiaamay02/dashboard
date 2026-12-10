@@ -1,9 +1,11 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { AddSite } from '../add-site/add-site';
 import { Assistant } from '../assistant/assistant';
 import { Problems } from '../fix/problems';
+import { Fixer } from '../fix/fixer.service';
 import { Api } from '../api.service';
 import { Console } from '../console/console';
 import { Jobs } from '../jobs.service';
@@ -16,11 +18,12 @@ import { Toast } from '../toast.service';
 
 @Component({
   selector: 'app-dashboard',
-  imports: [PiCard, SitesTable, Console, AddSite, EditPi, Assistant, Problems],
+  imports: [PiCard, SitesTable, Console, AddSite, EditPi, Assistant, Problems, RouterLink],
   templateUrl: './dashboard.html',
 })
 export class Dashboard implements OnInit, OnDestroy {
   protected api = inject(Api);
+  private fixer = inject(Fixer);
   protected toast = inject(Toast);
   protected jobs = inject(Jobs);
   private router = inject(Router);
@@ -44,10 +47,20 @@ export class Dashboard implements OnInit, OnDestroy {
   private onVisible = () => { if (document.visibilityState === 'visible') { this.now.set(Date.now()); this.load(); } };
 
   ngOnInit() {
+    this.openFixFromLink();
     this.load();
     this.timer = setInterval(() => { this.now.set(Date.now()); this.load(); }, 10_000);
     document.addEventListener('visibilitychange', this.onVisible);
   }
+  /** A tapped notification opens /?fix=site:example.com: start Fix it for that, then tidy the address. */
+  private openFixFromLink() {
+    const id = new URLSearchParams(location.search).get('fix');
+    if (!id || !/^(site|cert|service|disk|reboot|api)(:[\w.@-]+){0,2}$/.test(id)) return;
+    history.replaceState(null, '', '/');
+    const live = this.api.state()?.problems?.find((p) => p.id === id);
+    this.fixer.open(live ?? { id, kind: id.split(':')[0], title: 'Looking into it' });
+  }
+
   ngOnDestroy() {
     clearInterval(this.timer);
     document.removeEventListener('visibilitychange', this.onVisible);

@@ -1,5 +1,6 @@
 import { Component, HostListener, computed, inject, input, output, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { ago } from '../format';
 import { Api } from '../api.service';
 import { level, throttleText, uptime } from '../format';
 import { Jobs } from '../jobs.service';
@@ -29,6 +30,14 @@ export class PiCard {
 
   readonly services = computed(() => Object.entries(this.status()?.services ?? {}));
   readonly power = computed(() => throttleText(this.status()?.throttled));
+  /** The last backup, once a backup drive is set up (stale after 2 days counts as a warning). */
+  readonly backup = computed(() => {
+    const b = this.api.state()?.backups?.[this.pi().id];
+    if (!b) return null;
+    if (b.ok && Date.now() / 1000 - b.at > 2 * 86400) return { ...b, ok: false, error: 'nothing newer since' };
+    return b;
+  });
+  readonly ago = ago;
   readonly model = computed(() => (this.status()?.model || '').replace('Raspberry Pi ', 'Pi '));
   readonly loadPct = computed(() => {
     const s = this.status();
@@ -72,6 +81,18 @@ export class PiCard {
       body: 'This can take several minutes (longer on a Pi Zero). Services may restart briefly while they update. ' +
             'Config files you’ve changed are kept.' }))) return;
     this.run(this.api.upgrade(pi.id));
+  }
+
+  async autoUpdates(on: boolean) {
+    this.menuOpen.set(false);
+    const pi = this.pi();
+    const ok = await this.dialog.confirm(on
+      ? { title: `Turn on automatic security updates for ${pi.name}?`, ok: 'Turn on',
+          body: 'Security updates install by themselves once a day. The Pi never restarts by itself: when an update needs a ' +
+                'restart, the card and the morning summary say so.\n\nOther updates still wait for Install updates.' }
+      : { title: `Turn off automatic updates for ${pi.name}?`, ok: 'Turn off',
+          body: 'Updates will wait until you press Install updates.' });
+    if (ok) this.run(this.api.autoUpdates(pi.id, on));
   }
 
   async command(which: string) {

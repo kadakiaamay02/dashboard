@@ -11,7 +11,9 @@
   "api": {
     "name": "UniFi API",
     "url": "https://amaypy.duckdns.org/matrix-data",
-    "pi": "server"
+    "pi": "server",
+    "service": "unifi-api",
+    "port": 5000
   },
   "ai": {
     "model": "qwen3.5:2b",

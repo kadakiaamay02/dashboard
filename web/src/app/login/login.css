@@ -172,3 +172,7 @@
 @media (max-width: 560px) {
   .m-term { font-size: 11.5px; white-space: pre; overflow-x: auto; }
 }
+.l-btn.l-alt { background: transparent; color: var(--silk); border: 1px solid rgba(232,238,228,.35); display: flex; align-items: center; justify-content: center; gap: 9px; }
+.l-btn.l-alt:hover { border-color: var(--gold); background: rgba(232,238,228,.06); }
+.l-or { display: flex; align-items: center; gap: 10px; margin: 14px 0 2px; color: var(--muted); font-size: 13px; }
+.l-or::before, .l-or::after { content: ""; flex: 1; height: 1px; background: rgba(232,238,228,.14); }
