@@ -11,7 +11,7 @@ import { SigninSettings } from './signin-settings';
   imports: [RouterLink, AutoDeploySettings, NotifySettings, BackupSettings, SigninSettings],
   template: `
     <header class="sub-header">
-      <a class="btn small ghost" routerLink="/" title="Back to the dashboard">←</a>
+      <a class="back" routerLink="/" aria-label="Back to the dashboard"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span>Dashboard</span></a>
       <div class="grow"><div class="title">Settings</div></div>
     </header>
     <main class="page narrow-page settings">

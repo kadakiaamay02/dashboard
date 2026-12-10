@@ -1,5 +1,5 @@
 <header>
-  <div class="logo"><i></i>Laezy Dashboard</div>
+  <div class="logo"><img src="favicon.svg" width="28" height="28" alt="">Laezy Dashboard</div>
   @if (offline()) { <span class="pill bad">offline</span> } @else { <span class="meta">{{ checked() }}</span> }
   <span class="spacer"></span>
   @if (state()?.status?.public_ips?.length) {
