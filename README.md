@@ -120,6 +120,18 @@ Each Pi card shows when it was last backed up. A failed backup, or none for 2 da
 
 **Signed in now** lists every device that's signed in, with its address and when it was last seen. Sign any of them out, or all but this one, which is worth doing if a phone is lost.
 
+### Wall frame
+
+A screen in a room that shows the time, each Pi, each website with its last 30 days, and anything that needs attention. When nothing does, it shows the morning summary. It's made for a 10.1" 1280×800 screen in landscape, such as Waveshare's 10.1" IPS HDMI touch display, and scales to fit other screens.
+
+1. Plug the screen into a Pi with **Raspberry Pi OS with desktop** (Bookworm or newer). A Pi 4 with 2 GB is plenty.
+2. Under **Settings › Wall frame**, press **Make a frame key**. It shows a command once.
+3. Run that command on the frame's Pi as your normal user, then `sudo reboot`.
+
+From then on the Pi signs in to the desktop by itself and opens the frame full screen. If the browser closes, it opens again. It also restarts once a day, and after a power cut it comes back by itself. Set **Night** hours to turn the screen off: the Pi checks every minute and switches the HDMI output off and on with `wlr-randr`. Its log is `~/.config/laezy-frame/frame.log`. To undo it, run the same command with `--remove` in place of the key at the end.
+
+A frame key can only read the frame's summary, which has names and figures but no addresses, logs or settings. It can't deploy, restart, fix or open anything. Tapping a problem shows its details. **Remove** a key and that screen goes blank within a minute. The key travels after the `#` in the frame's address, so it never shows up in the web server's logs. Any browser works as a frame too: open the address shown with the key.
+
 ## Adding another Raspberry Pi
 
 Press **+ Add a Raspberry Pi**, the dashed card after your Pis.
@@ -281,7 +293,7 @@ These also sign out every browser.
 - The session cookie is HTTPS-only, HttpOnly and SameSite=Strict, and changes need a header other sites can't send. A page you visit elsewhere can't trigger a deploy or a reboot.
 - Sessions last 12 hours. Search engines are asked not to index the site.
 - Each sign-in is listed under **Settings › Sign-in**, and any can be signed out from there.
-- `/api/hooks/github` is the one address open without signing in, and it only acts on a delivery signed with the webhook secret.
+- `/api/hooks/github` and `/api/frame…` are the only addresses open without signing in. The webhook only acts on a delivery signed with the webhook secret, and the frame needs a frame key and can only read its summary.
 - `server/config.json`, `server/auth.json`, `server/logs/` and `server/data/` are git-ignored and stay on the Pi.
 
 ## Adding a website
@@ -321,6 +333,8 @@ cd ..\web; npm install; npm start         # app on http://localhost:4200, /api i
 | `server/autodeploy.py` | Deploy on push: the webhook's signature and which sites and Pis a repo deploys |
 | `server/backups.py` | Nightly backups onto the USB drive |
 | `server/sessions.py` | Signed-in devices |
+| `server/frame.py` | Frame keys and night hours for the wall frame |
+| `deploy/frame/setup-frame.sh` | Sets up a Pi as the wall frame (the dashboard serves it with its address filled in) |
 | `server/ai.py` | Talks to the local model: one answer at a time, log trimming, the prompts |
 | `server/auth.py`, `server/manage.py` | Password and authenticator login |
 | `server/remote/` | Scripts streamed to the Pis over SSH: `status.py`, `services.py`, `files.py`, `apt-upgrade.sh`, `add-site.sh`, `site-deploy.sh`, `site.py`, `site-action.sh`, `ai-setup.sh`, `digest.py`, `visitors.py`, `logquery.py`, `fixcheck.py`, `auto-updates.sh`, `usb-drive.sh` |

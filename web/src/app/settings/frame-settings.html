@@ -1,0 +1,57 @@
+<section class="card set-card" id="frame">
+  <h2>Wall frame</h2>
+  <p class="set-lede">A screen in a room that shows the time, your Pis, your websites and anything that needs attention.
+    It opens with a frame key, which can only look: it can’t deploy, restart, fix or see logs.</p>
+
+  <div class="set-h3row">
+    <h3>Screens</h3>
+    <button class="btn small primary" (click)="create()">Make a frame key</button>
+  </div>
+
+  @if (fresh(); as f) {
+    <div class="note frame-fresh">
+      <p><b>Key for {{ f.name }}.</b> It’s shown only now. Copy what you need before you leave this page.</p>
+      <ol class="set-steps">
+        <li>On the Pi behind the screen (Raspberry Pi OS with desktop), open a terminal and run:
+          <span class="copyable"><code class="secret">{{ setupCmd() }}</code><button class="btn small" (click)="copy(setupCmd(), 'Command')">Copy</button></span>
+        </li>
+        <li>Restart the Pi with <code>sudo reboot</code>. From then on it opens the frame by itself, also after a power cut.</li>
+      </ol>
+      <p class="faint small">Any other screen works too: open
+        <span class="copyable"><code class="secret">{{ frameUrl() }}</code><button class="btn small" (click)="copy(frameUrl(), 'Address')">Copy</button></span>
+        &ngsp;<a [href]="frameUrl()" target="_blank" rel="noopener">Preview</a></p>
+    </div>
+  }
+
+  @if (info(); as i) {
+    @if (i.keys.length) {
+      <ul class="set-list">
+        @for (k of i.keys; track k.id) {
+          <li>
+            <span>
+              <span class="dot" [class.ok]="k.last_seen && k.last_seen > (now / 1000) - 180" aria-hidden="true"></span>
+              {{ k.name }}
+              <span class="meta">{{ k.last_seen ? 'last seen ' + ago(k.last_seen) : 'not used yet' }}</span>
+            </span>
+            <button class="btn small danger-text" (click)="remove(k)">Remove</button>
+          </li>
+        }
+      </ul>
+    } @else if (!fresh()) {
+      <p class="faint">No screens yet.</p>
+    }
+  }
+
+  <h3>Night</h3>
+  <form class="set-row set-form" (submit)="$event.preventDefault(); saveNight()">
+    <label class="set-inline">
+      <span class="switch"><input type="checkbox" name="nightOn" [(ngModel)]="nightOn"><span></span></span>
+      Turn the screen off at night
+    </label>
+    @if (nightOn) {
+      <label>from <input type="time" name="off" [(ngModel)]="off" required></label>
+      <label>to <input type="time" name="on" [(ngModel)]="on" required></label>
+    }
+    <button class="btn small" type="submit">Save</button>
+  </form>
+</section>

@@ -45,5 +45,9 @@ export const routes: Routes = [
     path: 'term', canActivate: [signedIn], title: 'Terminal · Laezy Dashboard',
     loadComponent: () => import('./terminal/terminal-page').then((m) => m.TerminalPage),   // xterm.js loads only here
   },
+  {
+    path: 'frame', title: 'Laezy Dashboard · Frame',          // the wall screen: a frame key, no sign-in
+    loadComponent: () => import('./frame/frame-page').then((m) => m.FramePage),
+  },
   { path: '**', redirectTo: '' },
 ];

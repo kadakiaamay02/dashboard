@@ -1,0 +1,121 @@
+@if (!key()) {
+  <main class="fr-msg">
+    <img src="favicon.svg" width="56" height="56" alt="">
+    <h1>This screen needs a frame key</h1>
+    <p>Make one in the dashboard under Settings › Wall frame, then open the address it gives you.</p>
+  </main>
+} @else if (asleep()) {
+  <main class="fr-night" aria-label="The screen is off for the night"></main>
+} @else if (!data() && error()) {
+  <main class="fr-msg">
+    <img src="favicon.svg" width="56" height="56" alt="">
+    <h1>{{ error() }}</h1>
+    <p>Trying again every 30 seconds.</p>
+  </main>
+} @else {
+  <main class="fr" [class]="'fr shift-' + shift()" [class.trouble]="!healthy() && !!data()">
+    <!-- the time and the one thing to know -->
+    <section class="fr-now">
+      <div class="fr-clock">{{ time() }}@if (ampm()) {<span class="fr-ampm">{{ ampm() }}</span>}</div>
+      <div class="fr-date">{{ date() }}</div>
+
+      <div class="fr-status" role="status">
+        <span class="fr-led" [class.ok]="healthy()" [class.bad]="!healthy() && !!data()" aria-hidden="true"></span>
+        <div>
+          <div class="fr-head">{{ headline() }}</div>
+          <div class="fr-subline">{{ subline() }}</div>
+        </div>
+      </div>
+      <svg class="fr-trace" viewBox="0 0 400 24" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 14 H150 L162 4 L178 22 L190 10 H400" />
+      </svg>
+    </section>
+
+    <!-- Pis -->
+    <section class="fr-pis">
+      <h2>Pis</h2>
+      <ul>
+        @for (p of data()?.pis ?? []; track p.id) {
+          <li>
+            <span class="fr-dot" [class]="'fr-dot ' + piState(p)" aria-hidden="true"></span>
+            <span class="fr-name">{{ p.name }}</span>
+            <span class="fr-note" [class.bad]="!p.online" [class.warn]="p.online && p.services_down.length">{{ piLine(p) }}</span>
+          </li>
+        }
+        @if (data()?.api; as a) {
+          <li>
+            <span class="fr-dot" [class]="'fr-dot ' + (a.up ? 'ok' : 'bad')" aria-hidden="true"></span>
+            <span class="fr-name">API</span>
+            <span class="fr-note" [class.bad]="!a.up">{{ a.up ? (a.ms != null ? a.ms + ' ms' : 'answering') : 'not answering' }}</span>
+          </li>
+        }
+      </ul>
+    </section>
+
+    <!-- websites, with the last 30 days -->
+    <section class="fr-sites">
+      <h2>Websites <span class="fr-h-note">last 30 days</span></h2>
+      <ul>
+        @for (s of siteRows().shown; track s.domain) {
+          <li>
+            <span class="fr-dot" [class]="'fr-dot ' + siteState(s)" aria-hidden="true"></span>
+            <span class="fr-name">{{ s.domain }}</span>
+            <span class="fr-note" [class.bad]="s.up === false" [class.warn]="siteState(s) === 'warn'">{{ siteNote(s) }}</span>
+            <span class="fr-days" aria-hidden="true">
+              @for (d of s.daily; track $index) { <i [class]="dayCls(d)"></i> }
+            </span>
+            <span class="fr-pct" [class]="'fr-pct ' + dayCls(s.up_pct)">{{ pct(s.up_pct) }}</span>
+          </li>
+        }
+        @if (siteRows().more) {
+          <li class="fr-more">and {{ siteRows().more }} more</li>
+        }
+      </ul>
+    </section>
+
+    <!-- what needs doing, or else this morning's summary -->
+    <section class="fr-notes">
+      @if (problems().length) {
+        <h2 class="bad">Needs attention</h2>
+        <ul class="fr-problems">
+          @for (p of problems().slice(0, 4); track p.id) {
+            <li><button type="button" (click)="tap(p)">{{ p.title }}</button></li>
+          }
+          @if (problems().length > 4) { <li class="fr-more">and {{ problems().length - 4 }} more</li> }
+        </ul>
+      } @else if (morning().length) {
+        <h2>{{ morningWhen() }}</h2>
+        <ul class="fr-morning">
+          @for (l of morning(); track $index) { <li>{{ l }}</li> }
+        </ul>
+      } @else {
+        <h2>Today</h2>
+        <p class="fr-quiet">Nothing to report.</p>
+      }
+    </section>
+
+    <footer class="fr-foot">
+      @if (data()?.backups; as b) {
+        @if (b.failed.length) { <span class="warn">Backup failed: {{ b.failed.join(', ') }}</span> }
+        @else if (b.at) { <span>Backed up {{ clock(b.at) }}</span> }
+      }
+      @if (data()?.last_deploy; as d) {
+        <span [class.warn]="!d.ok && !d.running">{{ d.running ? 'Deploying now' : d.ok ? 'Last deploy' : 'Deploy failed' }}: {{ d.title.replace('Deploy ', '') }}@if (!d.running) { · {{ ago(d.at) }} }</span>
+      }
+      <span class="fr-spacer"></span>
+      @if (staleMin(); as m) { <span class="warn">No update for {{ m }} min</span> }
+      <img src="favicon.svg" width="18" height="18" alt="">
+    </footer>
+
+    @if (open(); as p) {
+      <div class="fr-detail" (click)="open.set(null)">
+        <div class="fr-detail-card" role="dialog" aria-modal="true" [attr.aria-label]="p.title">
+          <h3>{{ p.title }}</h3>
+          @if (p.detail) { <p class="fr-mono">{{ p.detail }}</p> }
+          <p>To fix it, open the dashboard on your phone or computer. This screen can only look.</p>
+          <span class="fr-tap">Tap anywhere to close</span>
+        </div>
+      </div>
+    }
+  </main>
+}

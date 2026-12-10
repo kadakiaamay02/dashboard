@@ -106,6 +106,9 @@
                 <a class="mono" [href]="'https://' + domain + '/version.html'" target="_blank" rel="noopener">{{ i.version }}</a>
                 @if (rolledBack()) { <span class="sub"> · the latest deploy; the rolled-back site shows its own, earlier number</span> }
               </dd>
+            } @else if (!site()?.deploy_command) {
+              <dt>Version</dt>
+              <dd><span class="faint">none yet</span> <div class="sub">Starts at 0.0.1 with the next deploy.</div></dd>
             }
             <dt>Live</dt>
             <dd>

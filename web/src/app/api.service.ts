@@ -3,7 +3,7 @@ import { inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { catchError, throwError } from 'rxjs';
-import { AccountInfo, AddSiteRequest, AiStatus, AutoDeployInfo, BackupInfo, Digest, PrintLog, PushInfo, UsbDrive, UptimeItem, UptimeSeries, FileBackup, LogResult, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
+import { AccountInfo, AddSiteRequest, AiStatus, AutoDeployInfo, BackupInfo, FrameInfo, Digest, PrintLog, PushInfo, UsbDrive, UptimeItem, UptimeSeries, FileBackup, LogResult, FileEntry, FileList, FileRead, JobSummary, Pi, ServiceInfo, SessionInfo, SiteAction, SiteInfo, State, TermSession } from './models';
 
 /** Every request carries the header the server requires for changes, and skips the service worker so
  *  Pi data is always live (never served from the offline cache). A 401 sends you to the login page. */
@@ -123,6 +123,10 @@ export class Api {
   pushUnsubscribe(endpoint: string) { return firstValueFrom(this.http.post<PushInfo>('/api/push/unsubscribe', { endpoint })); }
   pushEvents(key: string, on: boolean) { return firstValueFrom(this.http.post<PushInfo>('/api/push/events', { key, on })); }
   pushTest() { return firstValueFrom(this.http.post<{ sent: number }>('/api/push/test', {})); }
+  frame() { return firstValueFrom(this.http.get<FrameInfo>('/api/frame/keys')); }
+  frameKeyCreate(name: string) { return firstValueFrom(this.http.post<{ key: string; id: string }>('/api/frame/keys', { name })); }
+  frameKeyDelete(id: string) { return firstValueFrom(this.http.post<FrameInfo>('/api/frame/keys/delete', { id })); }
+  frameNight(enabled: boolean, off = '', on = '') { return firstValueFrom(this.http.post<FrameInfo>('/api/frame/night', { enabled, off, on })); }
   autoDeploy() { return firstValueFrom(this.http.get<AutoDeployInfo>('/api/autodeploy')); }
   autoDeployDiscover() { return firstValueFrom(this.http.post<AutoDeployInfo>('/api/autodeploy/discover', {})); }
   autoDeploySecret(renew = false) { return firstValueFrom(this.http.post<{ secret: string }>('/api/autodeploy/secret', { new: renew })); }

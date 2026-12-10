@@ -261,3 +261,6 @@ export interface LogResult {
   files: { path: string; size: number }[];
   notes: string[];
 }
+
+export interface FrameKey { id: string; name: string; created: number; last_seen: number | null; last_ip: string | null; }
+export interface FrameInfo { keys: FrameKey[]; night: { off: string; on: string } | null; url: string; }

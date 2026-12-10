@@ -41,6 +41,7 @@ import auth
 import autodeploy
 import backups
 import fixes
+import frame
 import push
 import sessions
 import streams
@@ -473,7 +474,8 @@ def signed_in():
     return sessions.valid(sid, client_ip())      # signed out from another device -> no longer valid
 
 
-OPEN_ENDPOINTS = {"login", "session_info", "health", "github_hook", "passkey_login_options", "passkey_login_verify"}     # github_hook checks GitHub's signature
+OPEN_ENDPOINTS = {"login", "session_info", "health", "github_hook", "passkey_login_options", "passkey_login_verify",
+                  "frame_data", "frame_screen", "frame_setup"}     # github_hook checks GitHub's signature; frame_* check a frame key
 
 
 @app.before_request
@@ -2036,6 +2038,140 @@ def end_session():
             session.clear()
     return account_info() if signed_in() else jsonify(ok=True)
 
+
+
+# ------------------------------------------------------------------ wall frame (see frame.py)
+
+FRAME_SETUP = ROOT.parent / "deploy" / "frame" / "setup-frame.sh"
+
+
+def need_frame_key():
+    """Frame endpoints take a frame key instead of a sign-in. They only read a short summary."""
+    if not frame.check(request.headers.get("X-Frame-Key", ""), client_ip()):
+        abort(403, "This frame key isn't valid any more. Make a new one in Settings › Wall frame.")
+
+
+def frame_problems(cfg):
+    out = []
+    for p in cfg["pis"]:
+        s = STATUS["pis"].get(p["id"]) or {}
+        if s and not s.get("online"):
+            out.append({"id": f"offline:{p['id']}", "kind": "offline", "title": f"{p['name']} is offline",
+                        "detail": s.get("error")})
+    a = STATUS.get("api")
+    if a is not None and not (a.get("code") and a["code"] < 400):
+        out.append({"id": "api", "kind": "api", "title": "The API isn't answering", "detail": a.get("error")})
+    for x in fixes.problems(cfg, STATUS) if STATUS.get("refreshed") else []:
+        out.append({k: x.get(k) for k in ("id", "kind", "title", "detail")})
+    return out
+
+
+@app.get("/api/frame")
+def frame_data():
+    """Everything the wall frame shows. Names and figures only: no addresses, logs or settings."""
+    need_frame_key()
+    cfg = load_config()
+    keys = [f"site:{s['domain']}" for s in cfg["sites"]] + [f"pi:{p['id']}" for p in cfg["pis"]]
+    ut = uptime.summary(keys, 30)
+
+    def hist(key):
+        u = ut.get(key) or {}
+        return {"up_pct": u.get("up_pct"), "daily": [d["up_pct"] for d in u.get("daily", [])]}
+
+    pis = []
+    for p in cfg["pis"]:
+        s = STATUS["pis"].get(p["id"]) or {}
+        down = [n for n, v in (s.get("services") or {}).items() if v.get("state") not in ("active", None)]
+        pis.append({"id": p["id"], "name": p["name"], "online": bool(s.get("online")), "checked": s.get("checked"),
+                    "temp_c": s.get("temp_c"), "disk_pct": s.get("disk_used_pct"), "mem_pct": s.get("mem_used_pct"),
+                    "load": (s.get("load") or [None])[0], "cpus": s.get("cpus"), "uptime_s": s.get("uptime_s"),
+                    "services_down": down, **hist(f"pi:{p['id']}")})
+    sites = []
+    for site in cfg["sites"]:
+        s = STATUS["sites"].get(site["domain"]) or {}
+        sites.append({"domain": site["domain"], "up": s.get("up") if s else None,
+                      "ms": (s.get("https") or {}).get("ms"), "cert_days": (s.get("cert") or {}).get("days"),
+                      **hist(f"site:{site['domain']}")})
+    a = STATUS.get("api")
+    api_state = None if a is None else {"up": bool(a.get("code")) and a["code"] < 400, "ms": a.get("ms")}
+
+    d = latest_digest()
+    summary = d and {"date": d.get("date"), "text": d.get("text"), "attention": (d.get("attention") or [])[:6],
+                     "fine": (d.get("fine") or [])[:4]}
+
+    bk = backups.load()
+    backup_state = None
+    if bk.get("used"):
+        names = {p["id"]: p["name"] for p in cfg["pis"]}
+        last = {pid: v for pid, v in bk["last"].items() if pid in names and pid not in bk.get("off", [])}
+        backup_state = {"failed": [names[pid] for pid, v in last.items() if not v.get("ok")],
+                        "ok": len([v for v in last.values() if v.get("ok")]),
+                        "at": max((v.get("at") or 0 for v in last.values()), default=None) or None}
+
+    with _jobs_lock:
+        deploys = [JOBS[j].summary() for j in reversed(JOB_ORDER) if j in JOBS and "eploy" in JOBS[j].title]
+    last_deploy = next(({"title": j["title"], "ok": j["rc"] == 0, "running": j["running"],
+                         "at": j["finished"] or j["started"]} for j in deploys), None)
+
+    return jsonify(now=time.time(), screen="on" if frame.screen_on() else "off", refreshed=STATUS.get("refreshed"),
+                   pis=pis, sites=sites, api=api_state, problems=frame_problems(cfg), summary=summary,
+                   backups=backup_state, last_deploy=last_deploy)
+
+
+@app.get("/api/frame/screen")
+def frame_screen():
+    """`on` or `off`: the frame's Pi asks every minute and switches its screen to match."""
+    need_frame_key()
+    return Response("on\n" if frame.screen_on() else "off\n", mimetype="text/plain")
+
+
+@app.get("/api/frame/setup.sh")
+def frame_setup():
+    """The setup script for the Pi behind the screen, with this dashboard's address filled in.
+    The key isn't written into it: the script reads it from the X-Frame-Key header you send, via $FRAME_KEY."""
+    need_frame_key()
+    cfg = load_config()
+    base = f"https://{cfg.get('domain') or request.host}"
+    script = FRAME_SETUP.read_text(encoding="utf-8").replace("__DASHBOARD_URL__", base)
+    return Response(script, mimetype="text/x-shellscript")
+
+
+@app.get("/api/frame/keys")
+def frame_keys():
+    cfg = load_config()
+    return jsonify(keys=frame.public_keys(), night=frame.load().get("night"),
+                   url=f"https://{cfg.get('domain') or request.host}")
+
+
+@app.post("/api/frame/keys")
+def frame_key_create():
+    name = str((request.get_json(force=True) or {}).get("name", "")).strip()[:40] or "Wall frame"
+    key, entry = frame.create_key(name)
+    audit(f"made a frame key: {name}")
+    return jsonify(key=key, id=entry["id"])
+
+
+@app.post("/api/frame/keys/delete")
+def frame_key_delete():
+    key_id = str((request.get_json(force=True) or {}).get("id", ""))
+    if not frame.delete_key(key_id):
+        abort(404, "No such key")
+    audit("removed a frame key")
+    return frame_keys()
+
+
+@app.post("/api/frame/night")
+def frame_night():
+    body = request.get_json(force=True) or {}
+    if not body.get("enabled"):
+        frame.set_night(None)
+    else:
+        off, on = str(body.get("off", "")), str(body.get("on", ""))
+        if not (re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", off) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", on)) or off == on:
+            abort(400, "Pick two different times")
+        frame.set_night({"off": off, "on": on})
+    audit("changed the frame's night hours")
+    return frame_keys()
 
 # ------------------------------------------------------------------ fix it (see fixes.py)
 
