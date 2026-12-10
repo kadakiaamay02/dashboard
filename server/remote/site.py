@@ -149,6 +149,7 @@ parent = os.path.dirname(webroot)
 info["maintenance"] = os.path.isdir(webroot + ".live")
 current = read(os.path.join(parent, ".current-release")).strip()
 info["current"] = current or None
+info["version"] = read(os.path.join(parent, ".version")).strip() or None     # 0.0.N, counted by site-deploy.sh
 rel_dir = os.path.join(parent, ".releases")
 info["releases"] = []
 if os.path.isdir(rel_dir):

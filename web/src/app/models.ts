@@ -215,6 +215,7 @@ export interface SiteInfo {
   } | null;
   maintenance: boolean;
   current: string | null;
+  version: string | null;     // the live version (also at /version.html on the site)
   releases: { name: string; mtime: number }[];
   history: string[];
   status?: SiteStatus;

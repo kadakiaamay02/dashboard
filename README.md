@@ -145,10 +145,12 @@ The service chips on a card open their log live too.
 
 ## Managing a website
 
+**Versions:** every deploy gives a site the next version number (0.0.1, 0.0.2, …) and publishes `version.html` with it, the deploy time and the commit, plus `version.json` for scripts: `https://<site>/version.html`. Only a deploy that worked uses up a number. A rollback brings back the earlier page, so it always shows what's live. The count is kept in `/var/www/<site>/.version`; to jump ahead, put a number there (`echo 1.0.0 | sudo tee /var/www/<site>/.version`) and the next deploy is 1.0.1. A site's own `version.html`, if it has one, is replaced. Proxy sites (an app behind the web server) don't get one, since the app serves every page.
+
 Click a site's name in the websites list (the ↗ next to it opens the site itself). Its page shows:
 
 - **Status:** response code, HTTPS days left and which names the certificate covers, DNS, and whether `www.` redirects
-- **Code:** the commit that's live, and **Check for updates** to see if GitHub has newer commits
+- **Code:** the version and the commit that's live, and **Check for updates** to see if GitHub has newer commits
 - **Files:** the published folder, the source folder and the web server config, each opening in the file editor
 - **Logs:** **Watch live** follows the visits or error log
 - **Recent deploys** from `~/.site_deploy.log`

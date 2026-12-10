@@ -88,8 +88,49 @@ else
 fi
 [ -f "$STAGE/index.html" ] || die "No index.html in the new version; refusing to publish it."
 
-# ------------------------------------------------------------------ publish (swap)
+# ------------------------------------------------------------------ version
+# Every deploy gets the next number: 0.0.1, 0.0.2, ... The count is kept next to the site (outside the web
+# root) and only saved once the deploy has worked, so a failed deploy doesn't use up a number. To jump ahead,
+# put a number there yourself: echo 1.0.0 | sudo tee /var/www/<domain>/.version  (the next deploy is 1.0.1).
 PARENT="$(dirname "$WEBROOT")"
+LAST="$(sudo cat "$PARENT/.version" 2>/dev/null | tr -d '[:space:]' || true)"
+[[ "$LAST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || LAST="0.0.0"
+VERSION="${LAST%.*}.$(( ${LAST##*.} + 1 ))"
+WHEN_ISO="$(date -Iseconds)"; WHEN="$(date '+%a %-d %b %Y, %H:%M %Z')"
+[ -e "$STAGE/version.html" ] && warn "The site has its own version.html; it's replaced by the deploy's."
+cat > "$STAGE/version.html" <<HTML
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>$DOMAIN · version $VERSION</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: Canvas; color: CanvasText; }
+  main { padding: 32px; text-align: center; }
+  .site { margin: 0; font-size: 15px; opacity: .7; }
+  h1 { margin: 4px 0 10px; font: 700 64px/1.1 ui-monospace, "SF Mono", Consolas, monospace; letter-spacing: -.02em; }
+  p { margin: 2px 0; opacity: .75; }
+  code { font: 14px ui-monospace, "SF Mono", Consolas, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <p class="site">$DOMAIN</p>
+  <h1>$VERSION</h1>
+  <p>Deployed <time datetime="$WHEN_ISO">$WHEN</time></p>
+  <p>Commit <code>$NEW</code></p>
+</main>
+</body>
+</html>
+HTML
+printf '{"version": "%s", "deployed": "%s", "commit": "%s"}\n' "$VERSION" "$WHEN_ISO" "$NEW" > "$STAGE/version.json"
+ok "Version $VERSION"
+
+# ------------------------------------------------------------------ publish (swap)
 LIVE="$WEBROOT"; MAINT=0
 if [ -d "$WEBROOT.live" ]; then LIVE="$WEBROOT.live"; MAINT=1; fi     # maintenance page is up: update the real site behind it
 step "Publishing to $LIVE"
@@ -111,6 +152,7 @@ keep_release() {
     sudo ls -1t "$PARENT/.releases" | tail -n +4 | while read -r old; do sudo rm -rf "${PARENT:?}/.releases/$old"; done
   fi
   echo "$NEW" | sudo tee "$PARENT/.current-release" >/dev/null
+  echo "$VERSION" | sudo tee "$PARENT/.version" >/dev/null       # this number is used up now
 }
 
 # ------------------------------------------------------------------ health check
@@ -119,7 +161,7 @@ if [ "$MAINT" = 1 ]; then
   warn "The maintenance page is still on, so visitors see it until you turn it off."
 else
   step "Checking the site answers"
-  CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" --max-time 10 http://127.0.0.1/ || echo 000)"
+  CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" --max-time 10 http://127.0.0.1/ || true)"; CODE="${CODE:-000}"
   case "$CODE" in
     200|301|302|308) ok "http://$DOMAIN → $CODE"; keep_release ;;
     *)
@@ -132,11 +174,11 @@ else
   esac
 fi
 
-echo "$(date '+%Y-%m-%d %H:%M:%S') deploy $DOMAIN $NEW ok" >> "$HOME/.site_deploy.log"
+echo "$(date '+%Y-%m-%d %H:%M:%S') deploy $DOMAIN $NEW $VERSION ok" >> "$HOME/.site_deploy.log"
 if [ -n "$NOTIFY" ] && command -v mail >/dev/null; then
-  echo "$DOMAIN was deployed ($NEW: $(git log -1 --format=%s)) at $(date). This is an automated notification." \
+  echo "$DOMAIN version $VERSION was deployed ($NEW: $(git log -1 --format=%s)) at $(date). This is an automated notification." \
     | mail -s "Deploy successful - $DOMAIN" "$NOTIFY" 2>/dev/null && ok "Emailed $NOTIFY" || warn "Couldn't send the email"
 fi
-echo "RESULT ok $DOMAIN $NEW"
+echo "RESULT ok $DOMAIN $NEW $VERSION"
 exit 0
 }

@@ -100,6 +100,13 @@
         <h2>Code</h2>
         @if (i.git; as g) {
           <dl class="kv">
+            @if (i.version) {
+              <dt>Version</dt>
+              <dd>
+                <a class="mono" [href]="'https://' + domain + '/version.html'" target="_blank" rel="noopener">{{ i.version }}</a>
+                @if (rolledBack()) { <span class="sub"> · the latest deploy; the rolled-back site shows its own, earlier number</span> }
+              </dd>
+            }
             <dt>Live</dt>
             <dd>
               @if (rolledBack()) {
