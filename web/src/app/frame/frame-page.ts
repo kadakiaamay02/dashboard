@@ -31,6 +31,7 @@ const MAX_SITE_ROWS = 9;
   selector: 'app-frame-page',
   templateUrl: './frame-page.html',
   styleUrl: './frame-page.css',
+  host: { '[class.wide]': 'wide()' },
 })
 export class FramePage {
   private http = inject(HttpClient);
@@ -43,6 +44,9 @@ export class FramePage {
   readonly now = signal(new Date());
   readonly open = signal<FrameProblem | null>(null);
   readonly shift = signal(0);
+  /** A strip of a screen, such as the 9.3" 1600×600: three columns instead of two. */
+  readonly wide = signal(innerWidth / innerHeight > 2.1);
+  readonly maxProblems = computed(() => (this.wide() ? 3 : 4));
 
   readonly asleep = computed(() => this.data()?.screen === 'off');
   readonly problems = computed(() => this.data()?.problems ?? []);
@@ -75,7 +79,9 @@ export class FramePage {
     if (!d) return this.error() ?? '';
     if (this.problems().length) return this.problems()[0].title;
     const pis = d.pis.filter((p) => p.online).length;
-    return `${pis} of ${d.pis.length} Pis online · ${this.sitesUp()} of ${d.sites.length} websites up`;
+    return this.wide()
+      ? `${pis}/${d.pis.length} Pis online · ${this.sitesUp()}/${d.sites.length} websites up`
+      : `${pis} of ${d.pis.length} Pis online · ${this.sitesUp()} of ${d.sites.length} websites up`;
   });
 
   constructor() {
@@ -89,6 +95,9 @@ export class FramePage {
       setTimeout(() => location.reload(), 12 * 3600_000),
     ];
     destroy.onDestroy(() => timers.forEach((t) => clearInterval(t)));
+    const onResize = () => this.wide.set(innerWidth / innerHeight > 2.1);
+    addEventListener('resize', onResize);
+    destroy.onDestroy(() => removeEventListener('resize', onResize));
     if (this.sw.isEnabled) {
       // A new dashboard build was deployed: switch to it.
       const sub = this.sw.versionUpdates.subscribe((e) => { if (e.type === 'VERSION_READY') location.reload(); });
@@ -141,7 +150,7 @@ export class FramePage {
     const parts: string[] = [];
     if (p.temp_c != null) parts.push(`${Math.round(p.temp_c)}°C`);
     if (p.load != null && p.cpus) parts.push(`CPU ${Math.min(100, Math.round((p.load / p.cpus) * 100))}%`);
-    if (p.disk_pct != null) parts.push(`disk ${p.disk_pct}%`);
+    if (p.disk_pct != null && !this.wide()) parts.push(`disk ${p.disk_pct}%`);   // no room on a strip
     return parts.join(' · ') || 'online';
   }
   siteState(s: FrameSite) { return s.up == null ? 'none' : s.up ? (s.cert_days != null && s.cert_days < 14 ? 'warn' : 'ok') : 'bad'; }

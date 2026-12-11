@@ -140,6 +140,31 @@ ul { list-style: none; margin: 0; padding: 0; }
 .fr-msg h1 { margin: 0; font-size: calc(var(--u) * 34); font-weight: 600; max-width: 28ch; }
 .fr-msg p { margin: 0; color: var(--muted); font-size: calc(var(--u) * 19); max-width: 44ch; }
 
+/* ---------------------------------------------------------------- wide screens (9.3" 1600×600)
+   Three columns: the time and status, the websites, then the Pis over what needs attention.
+   --u is one 1600×600 pixel here. */
+:host(.wide) { --u: min(calc(100vw / 1600), calc(100vh / 600)); }
+:host(.wide) .fr {
+  width: calc(var(--u) * 1600); height: calc(var(--u) * 600);
+  padding: calc(var(--u) * 30) calc(var(--u) * 36) calc(var(--u) * 18);
+  gap: calc(var(--u) * 16) calc(var(--u) * 22);
+  grid-template-columns: calc(var(--u) * 350) minmax(0, 1fr) calc(var(--u) * 400);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "now sites pis" "now sites notes" "foot foot foot";
+}
+:host(.wide) .fr-clock { font-size: calc(var(--u) * 112); }
+:host(.wide) .fr-days i { width: calc(var(--u) * 5); }
+:host(.wide) .fr-date { font-size: calc(var(--u) * 24); margin-top: calc(var(--u) * 10); }
+:host(.wide) .fr-status { margin-top: calc(var(--u) * 30); }
+:host(.wide) .fr-head { font-size: calc(var(--u) * 34); }
+:host(.wide) .fr-pis li { padding: calc(var(--u) * 7) 0; }
+:host(.wide) .fr-sites li { padding: calc(var(--u) * 8) 0; }
+:host(.wide) .fr-pis, :host(.wide) .fr-sites, :host(.wide) .fr-notes { padding: calc(var(--u) * 16) calc(var(--u) * 20); }
+:host(.wide) .fr-problems button { font-size: calc(var(--u) * 20); padding: calc(var(--u) * 7) 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:host(.wide) .fr-morning li { font-size: calc(var(--u) * 18); padding: calc(var(--u) * 4) 0; }
+:host(.wide) .fr-detail-card { width: calc(var(--u) * 820); }
+
 @media (prefers-reduced-motion: reduce) {
   .fr { transition: none; }
   .fr-led.bad { animation: none; }

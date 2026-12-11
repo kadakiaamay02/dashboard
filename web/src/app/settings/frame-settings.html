@@ -12,6 +12,11 @@
     <div class="note frame-fresh">
       <p><b>Key for {{ f.name }}.</b> It’s shown only now. Copy what you need before you leave this page.</p>
       <ol class="set-steps">
+        <li>Which screen?
+          <select class="frame-screen" [ngModel]="screen()" (ngModelChange)="screen.set($event)" name="screen">
+            @for (o of screens; track o.mode) { <option [value]="o.mode">{{ o.label }}</option> }
+          </select>
+        </li>
         <li>On the Pi behind the screen (Raspberry Pi OS with desktop), open a terminal and run:
           <span class="copyable"><code class="secret">{{ setupCmd() }}</code><button class="btn small" (click)="copy(setupCmd(), 'Command')">Copy</button></span>
         </li>

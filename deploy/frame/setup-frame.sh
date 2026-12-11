@@ -4,7 +4,9 @@
 #
 # Run it as your normal user (not with sudo) on Raspberry Pi OS with desktop, Bookworm or newer.
 # The dashboard gives you the exact command; it looks like:
-#   curl -fsSL -H "X-Frame-Key: fk_…" https://<dashboard>/api/frame/setup.sh | bash -s -- fk_…
+#   curl -fsSL -H "X-Frame-Key: fk_…" https://<dashboard>/api/frame/setup.sh | bash -s -- fk_… [1600x600]
+# The optional size forces the screen's resolution, for screens that don't report it themselves
+# (Waveshare's 9.3" 1600x600 is one). Plug the screen into the Pi's HDMI 0, the port next to USB-C.
 # Safe to run again (for a new key, say). To undo:  … | bash -s -- --remove
 set -euo pipefail
 
@@ -23,6 +25,9 @@ fail() { printf '  ✗ %s\n' "$*" >&2; exit 1; }
 if [[ "${1:-}" == "--remove" ]]; then
   say "Removing the wall frame"
   [[ -f "$AUTOSTART" ]] && sed -i "/$MARK/d" "$AUTOSTART"
+  for f in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
+    [[ -f "$f" ]] && grep -q 'video=HDMI-A-1:' "$f" && sudo sed -i -E 's/ ?video=HDMI-A-1:[^ ]*//' "$f"
+  done
   pkill -f "$LAUNCHER" 2>/dev/null || true
   rm -f "$LAUNCHER"
   rm -rf "$CONF"
@@ -31,7 +36,9 @@ if [[ "${1:-}" == "--remove" ]]; then
 fi
 
 KEY="${1:-}"
+MODE="${2:-}"
 [[ "$KEY" =~ ^fk_[A-Za-z0-9_-]+$ ]] || fail "Give the frame key: … | bash -s -- fk_yourkey (Settings › Wall frame makes one)."
+[[ -z "$MODE" || "$MODE" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || fail "The screen size should look like 1600x600."
 
 say "Checking the key with $URL"
 code="$(curl -s -o /dev/null -w '%{http_code}' -m 15 -H "X-Frame-Key: $KEY" "$URL/api/frame/screen" || true)"
@@ -136,6 +143,19 @@ if command -v raspi-config >/dev/null; then
   sudo raspi-config nonint do_blanking 1 && ok "the screen doesn't blank by itself (night hours do that)"
 else
   echo "  ! raspi-config isn't here. Set the Pi to sign in to the desktop by itself, and turn screen blanking off."
+fi
+
+if [[ -n "$MODE" ]]; then
+  say "Setting the screen to $MODE"
+  CMDLINE=/boot/firmware/cmdline.txt
+  [[ -f "$CMDLINE" ]] || CMDLINE=/boot/cmdline.txt
+  if [[ -f "$CMDLINE" ]]; then
+    sudo sed -i -E 's/ ?video=HDMI-A-1:[^ ]*//' "$CMDLINE"
+    sudo sed -i -E "1 s/\$/ video=HDMI-A-1:${MODE}@60D/" "$CMDLINE"
+    ok "$CMDLINE (HDMI 0, the port next to USB-C)"
+  else
+    echo "  ! Couldn't find cmdline.txt. Add video=HDMI-A-1:${MODE}@60D to it by hand."
+  fi
 fi
 
 say "Done"

@@ -122,7 +122,7 @@ Each Pi card shows when it was last backed up. A failed backup, or none for 2 da
 
 ### Wall frame
 
-A screen in a room that shows the time, each Pi, each website with its last 30 days, and anything that needs attention. When nothing does, it shows the morning summary. It's made for a 10.1" 1280×800 screen in landscape, such as Waveshare's 10.1" IPS HDMI touch display, and scales to fit other screens.
+A screen in a room that shows the time, each Pi, each website with its last 30 days, and anything that needs attention. When nothing does, it shows the morning summary. It's made for a 10.1" 1280×800 screen in landscape, such as Waveshare's 10.1" IPS HDMI touch display, and scales to fit other screens. On a strip of a screen, such as Waveshare's 9.3" 1600×600, it switches to three columns; pick that screen in Settings when you make the key, so the setup command also sets its resolution. A 3D-printable case for both screens is in `deploy/frame/case/`.
 
 1. Plug the screen into a Pi with **Raspberry Pi OS with desktop** (Bookworm or newer). A Pi 4 with 2 GB is plenty.
 2. Under **Settings › Wall frame**, press **Make a frame key**. It shows a command once.

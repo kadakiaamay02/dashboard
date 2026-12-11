@@ -78,10 +78,10 @@
       @if (problems().length) {
         <h2 class="bad">Needs attention</h2>
         <ul class="fr-problems">
-          @for (p of problems().slice(0, 4); track p.id) {
+          @for (p of problems().slice(0, maxProblems()); track p.id) {
             <li><button type="button" (click)="tap(p)">{{ p.title }}</button></li>
           }
-          @if (problems().length > 4) { <li class="fr-more">and {{ problems().length - 4 }} more</li> }
+          @if (problems().length > maxProblems()) { <li class="fr-more">and {{ problems().length - maxProblems() }} more</li> }
         </ul>
       } @else if (morning().length) {
         <h2>{{ morningWhen() }}</h2>

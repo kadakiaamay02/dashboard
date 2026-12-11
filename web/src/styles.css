@@ -614,3 +614,4 @@ code.secret { font-size: 11.5px; }
 .set-list .dot { display: inline-block; vertical-align: 1px; margin: 0 4px 0 0; }
 .frame-fresh .copyable { max-width: 100%; margin-left: 0; }
 .frame-fresh code { overflow-wrap: anywhere; max-width: 100%; }
+.frame-fresh .frame-screen { display: block; margin-top: 6px; max-width: 100%; }

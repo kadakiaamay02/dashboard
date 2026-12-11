@@ -21,6 +21,12 @@ export class FrameSettings {
   readonly fresh = signal<{ key: string; name: string } | null>(null);
   readonly ago = ago;
   readonly now = Date.now();
+  /** The screen: some need their resolution set, which the setup command then does. */
+  readonly screen = signal('');
+  readonly screens = [
+    { mode: '', label: 'Waveshare 10.1" (1280×800) or any screen that sets itself' },
+    { mode: '1600x600', label: 'Waveshare 9.3" (1600×600)' },
+  ];
   nightOn = false;
   off = '23:00';
   on = '07:00';
@@ -28,7 +34,8 @@ export class FrameSettings {
   readonly setupCmd = computed(() => {
     const f = this.fresh(), i = this.info();
     if (!f || !i) return '';
-    return `curl -fsSL -H "X-Frame-Key: ${f.key}" ${i.url}/api/frame/setup.sh | bash -s -- ${f.key}`;
+    const mode = this.screen() ? ` ${this.screen()}` : '';
+    return `curl -fsSL -H "X-Frame-Key: ${f.key}" ${i.url}/api/frame/setup.sh | bash -s -- ${f.key}${mode}`;
   });
   readonly frameUrl = computed(() => {
     const f = this.fresh(), i = this.info();

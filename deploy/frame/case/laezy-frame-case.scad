@@ -1,34 +1,45 @@
-// Laezy Dashboard wall frame: a picture-frame case for the Waveshare 10.1DP-CAPLCD
-// (10.1" 1280x800 HDMI touch screen) with a Raspberry Pi 4 mounted on the screen's back.
+// Laezy Dashboard wall frame: a picture-frame case for a Waveshare HDMI touch screen with a
+// Raspberry Pi 4 mounted on the screen's back.
+//
+// SCREEN picks the screen:
+//   "9.3"   Waveshare 9.3inch 1600x600 LCD (part 9.3INC215600LCD). Outside 250 x 123 mm: the frame
+//           prints in one piece on a 256 mm bed (Bambu Lab A1, P1S, X1).
+//   "10.1"  Waveshare 10.1DP-CAPLCD, 1280x800. Outside 288 x 196 mm: one piece needs a 290 mm bed,
+//           otherwise print the halves.
 //
 // Parts (set PART below, or use the ready STLs):
-//   frame          the front: a frame border, the window, and walls to the back cover
+//   frame          the front: the border, the window, and walls to the back cover
 //   back           the back cover: vents and two keyholes for hanging (stick 4 rubber feet on its
 //                  corners so the vents have an air gap against the wall)
 //   button         turn buttons that hold the screen in (print 4)
 //   frame_left / frame_right / back_left / back_right / splice_frame / splice_back
-//                  the same frame and cover in halves, for print beds under 290 mm
+//                  the 10.1" frame and cover in halves, for beds under 290 mm
 //   assembly       everything in place, for looking at
 //
 // Units: mm. Axes: x across, y up, z from the front face (0) towards the wall.
 
+SCREEN = "9.3";
 PART = "assembly";
-
-/* ---------------------------------------------------------------- the screen */
-glass_w = 239;      // touch glass, from Waveshare's spec
-glass_h = 147;
-glass_t = 2.0;
-clr     = 0.4;      // gap around the glass on every side
 
 // From the glass's front to the highest point on the back once the Pi is fitted
 // (usually the Pi's USB ports). MEASURE THIS and change it before printing.
 stack   = 45;
 
+/* ---------------------------------------------------------------- each screen */
+is93 = SCREEN == "9.3";
+glass_w = 239;                    // touch glass, from Waveshare's specs (the same width for both)
+glass_h = is93 ? 94 : 147;
+glass_t = is93 ? 1.45 : 2.0;
+module_w = is93 ? 231 : 228.6;    // the display module behind the glass
+module_h = is93 ? 89 : 143;
+border_lr = is93 ? 5.1 : 24;      // frame width left/right of the glass
+border_tb = is93 ? 14 : 24;       // ... above and below it
+lip_lr  = is93 ? 5 : 3.5;         // how far the front plate covers the glass's left and right edges
+lip_tb  = 2.5;                    // ... and its top and bottom edges
+clr     = 0.4;                    // gap around the glass on every side
+
 /* ---------------------------------------------------------------- the frame */
-border  = 24;       // frame width around the glass
 face_t  = 3;        // front plate
-lip_lr  = 3.5;      // how far the front plate covers the glass's left and right edges
-lip_tb  = 2.5;      // ... and its top and bottom edges
 wall    = 3;
 back_t  = 3;
 room    = 3;        // space between the highest point and the back cover
@@ -40,8 +51,8 @@ rim     = 2;        // ridge around the glass that keeps it centred
 
 PW = glass_w + 2*clr;             // pocket for the glass
 PH = glass_h + 2*clr;
-W  = PW + 2*border;               // outside
-H  = PH + 2*border;
+W  = PW + 2*border_lr;            // outside
+H  = PH + 2*border_tb;
 D  = face_t + depth_in + back_t;  // front face to the back of the cover
 OW = glass_w - 2*lip_lr;          // the window
 OH = glass_h - 2*lip_tb;
@@ -51,20 +62,36 @@ ledge = glass_back + 0.4;         // z of the rim top and turn-button seats
 CW = W - 2*wall - 0.6;            // back cover
 CH = H - 2*wall - 0.6;
 
-boss_d   = 9;
-boss_in  = wall + 3.5;            // boss centre inset from the outside edge
-insert_d = 4.0;                   // M3 heat-set insert (M3 x 5.7); use 2.6 for screws straight into plastic
-insert_h = 6;
-boss_pos = [ for (sx=[-1,1], sy=[-1,1]) [sx*(W/2-boss_in), sy*(H/2-boss_in)],
-             for (sx=[-1,1], sy=[-1,1]) [sx*25, sy*(H/2-boss_in)] ];
+boss_d   = is93 ? 8.5 : 9;
+// The back cover's screws go into the posts. INSERTS = true: holes for M3 heat-set inserts
+// (M3 x 5.7). false: the screws cut their own thread straight into the plastic (M3 x 10 countersunk,
+// or #4 x 1/2" flat-head screws), with deeper holes for more grip.
+INSERTS  = false;
+insert_d = INSERTS ? 4.0 : 2.6;
+insert_h = INSERTS ? 6 : 12;
+boss_pos = is93
+    ? [ for (x=[-100, 0, 100], sy=[-1,1]) [x, sy*(H/2-wall-4.0)] ]
+    : [ for (sx=[-1,1], sy=[-1,1]) [sx*(W/2-wall-3.5), sy*(H/2-wall-3.5)],
+        for (sx=[-1,1], sy=[-1,1]) [sx*25, sy*(H/2-wall-3.5)] ];
 
-tb_off = 5.5;                     // turn-button pivot, outside the pocket edge
-tb_pos = [ for (sx=[-1,1], y=[-40,40]) [sx*(PW/2+tb_off), y] ];
+// turn buttons: [x, y, the way the tip points]. On the 9.3" they sit above and below the glass,
+// where the glass reaches 2.5 mm past the display module; on the 10.1" beside it (5 mm past).
+tb_pos = is93
+    ? [ for (x=[-60, 60]) each [ [x, PH/2+5.0, -90], [x, -(PH/2+5.0), 90] ] ]
+    : [ for (sx=[-1,1], y=[-40,40]) [sx*(PW/2+5.5), y, sx > 0 ? 180 : 0] ];
+btn_tip   = is93 ? 4.9 : 6;       // centre of the tip's round end, from the pivot
+btn_tip_d = is93 ? 5 : 8;
+btn_d     = is93 ? 9 : 10;
+bump_at   = is93 ? 6.4 : 8;
+bump_d    = is93 ? 2 : 3;
 
-vent_x  = [-100, -80, -60, -40, 40, 60, 80, 100];
-notch_x = 118;                    // where the power cable leaves, bottom edge
-key_y   = CH/2 - 19;              // keyholes, near the top
-key_x   = 70;
+vent_x  = is93 ? [-85, -65, -45, -25, 25, 45, 65, 85] : [-100, -80, -60, -40, 40, 60, 80, 100];
+notch_x = is93 ? 112 : 118;       // where the power cable leaves, bottom edge
+key_y   = is93 ? CH/2 - 18 : CH/2 - 19;    // keyholes, near the top
+key_x   = is93 ? 60 : 70;
+back_vent_x   = is93 ? [-102:12:102] : [-106:12:106];
+back_vent_len = is93 ? 20 : 26;
+back_vent_gap = is93 ? 0 : 34;   // keep the middle clear (the 10.1" splice goes there)
 
 $fn = 48;
 
@@ -83,8 +110,12 @@ module frame() {
                 translate([0, 0, face_t]) linear_extrude(D) rrect(W-2*wall, H-2*wall, 1);
             }
             // ridge that keeps the glass centred
+            // (on the 9.3" the border is narrow, so the ridge simply fills it out to the walls)
             translate([0, 0, face_t]) linear_extrude(ledge-face_t)
-                difference() { square([PW+2*rim, PH+2*rim], center=true); square([PW, PH], center=true); }
+                difference() {
+                    if (is93) rrect(W-wall, H-wall, 1); else square([PW+2*rim, PH+2*rim], center=true);
+                    square([PW, PH], center=true);
+                }
             // posts the back cover screws into
             for (p = boss_pos) translate([p[0], p[1], face_t]) cylinder(d=boss_d, h=depth_in);
             // seats for the turn buttons, level with the ridge
@@ -130,9 +161,9 @@ module back() {
             translate([0, 0, back_t-1.7]) cylinder(d1=3.4, d2=6.8, h=1.71);
         }
         // vents, two rows
-        for (x = [-106:12:106], sy = [-1, 1])
-            if (abs(x) > 34 && !(sy > 0 && abs(abs(x)-key_x) < 12))
-                translate([x, sy*(CH/2-18), z0+back_t/2]) cube([3.2, 26, back_t+2], center=true);
+        for (x = back_vent_x, sy = [-1, 1])
+            if (abs(x) > back_vent_gap && !(sy > 0 && abs(abs(x)-key_x) < 12))
+                translate([x, sy*(CH/2-18), z0+back_t/2]) cube([3.2, back_vent_len, back_t+2], center=true);
     }
 }
 
@@ -140,8 +171,8 @@ module back() {
 module button() {
     difference() {
         union() {
-            linear_extrude(2.5) hull() { circle(d=10); translate([6, 0]) circle(d=8); }
-            translate([8, 0, 2.5]) cylinder(d=3, h=0.6);          // presses the glass a little
+            linear_extrude(2.5) hull() { circle(d=btn_d); translate([btn_tip, 0]) circle(d=btn_tip_d); }
+            translate([bump_at, 0, 2.5]) cylinder(d=bump_d, h=0.6);   // presses the glass a little
         }
         translate([0, 0, -1]) cylinder(d=3.4, h=5);
     }
@@ -162,13 +193,13 @@ module half(side) {                  // side -1 = left, 1 = right
 module glass_stand_in() {
     color("#101012") translate([0, 0, face_t]) linear_extrude(glass_t) square([glass_w, glass_h], center=true);
     color("#2a2b2e") translate([0, 0, glass_back]) linear_extrude(stack-glass_t-16)
-        square([228.6, 143], center=true);
-    color("#2e7d4f") translate([20, 10, face_t+stack-23]) cube([85, 56, 23], center=false);
+        square([module_w, module_h], center=true);
+    color("#2e7d4f") translate(is93 ? [10, -28, face_t+stack-23] : [20, 10, face_t+stack-23]) cube([85, 56, 23]);
 }
 
 module placed_buttons() {
     for (p = tb_pos) translate([p[0], p[1], ledge])
-        rotate([0, 0, p[0] > 0 ? 180 : 0]) mirror([0, 0, 1]) translate([0, 0, -2.5]) button();
+        rotate([0, 0, p[2]]) mirror([0, 0, 1]) translate([0, 0, -2.5]) button();
 }
 
 /* ---------------------------------------------------------------- output */
