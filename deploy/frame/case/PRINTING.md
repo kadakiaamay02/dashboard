@@ -6,16 +6,19 @@ There are two versions. `stl-9.3/` is the one for your screen and printer.
 | | 9.3" (1600 × 600), `stl-9.3/` | 10.1" (1280 × 800), `stl-10.1/` |
 | --- | --- | --- |
 | Screen | Waveshare 9.3inch 1600x600 LCD (Micro Center SKU 967067) | Waveshare 10.1DP-CAPLCD |
-| Outside | 250 × 123 × 54 mm | 288 × 196 × 54 mm |
+| Outside | 250 × 123 × 42 mm | 288 × 196 × 54 mm |
 | Prints in one piece on | a 256 mm bed: Bambu Lab A1, P1S, X1 | a 290 × 200 mm bed, or print the halves |
 | Back-cover screws | 6 | 8 |
-| Keyholes | 120 mm apart | 140 mm apart |
+| Keyholes | 170 mm apart | 140 mm apart |
 
-## Before you print: measure one thing
+## Before you print: the depth
 
-The case's depth is made for **45 mm** from the front of the glass to the highest point on the back
-(usually the Pi's USB ports), once the Pi is fixed to the screen. Measure yours. If it's more than
-45 mm, or a lot less, send the number and the parts can be re-exported, or open
+The 9.3" case is made for **34 mm** from the front of the glass to the highest point on the back (the
+Pi's USB ports), measured with the Pi fitted on Waveshare's adapters. Its bottom edge has a slot that the
+Pi's power plug passes through, 97.5 mm from the end of the glass with the black tape on the back. So it
+hangs with the plug edge at the bottom; tick **It hangs upside down** in Settings when you make the frame
+key, so the picture and touch turn round with it. The 10.1" case is made for 45 mm. If yours differs,
+send the numbers and the parts can be re-exported, or open
 `laezy-frame-case.scad` in OpenSCAD, change `stack = 45;` and export again
 (`SCREEN` picks the screen, `PART` the part; set `INSERTS = true` if you'd rather use M3 heat-set
 inserts).
@@ -36,7 +39,7 @@ Settings in Bambu Studio:
 - No brim: there's no room for one beside the frame, and PETG holds well on textured PEI. If a
   corner lifts, use mouse ears no wider than 2 mm.
 - Matte black looks most like a real frame.
-- About 250 g of filament and roughly 10 hours in all.
+- About 220 g of filament and roughly 8 hours in all.
 
 ## Hardware (9.3")
 
@@ -55,11 +58,12 @@ Settings in Bambu Studio:
 3. **Buttons:** screw the 4 turn buttons onto their seats with M3 × 6 screws, then turn each one over
    the glass edge. On the 9.3" they sit above and below the glass and reach 2 mm over it; the small
    bump presses the glass gently. Don't overtighten.
-4. **Cables:** plug the screen into the Pi's **HDMI 0** (next to the USB-C port), plug in the power
-   cable and lead it out through the notch in the bottom edge.
+4. **Cables:** plug the screen into the Pi's **HDMI 0** (next to the USB-C port). On the 9.3" the power
+   plug sits in the slot in the bottom edge as the screen goes in, so plug the cable into the Pi first.
+   On the 10.1", lead the cable out through the notch in the bottom edge.
 5. **Back:** screw the cover on. Stick a rubber foot near each corner of the cover so the vents have an
    air gap against the wall.
-6. **Hang it:** two screws in the wall, level and **120 mm apart** (140 mm for the 10.1"), heads
+6. **Hang it:** two screws in the wall, level and **170 mm apart** (140 mm for the 10.1"), heads
    sticking out about 6 mm. Fit the heads into the big holes of the keyholes and let the frame drop.
    Its top edge ends up about 12 mm above the screws.
 

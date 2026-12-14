@@ -23,7 +23,16 @@ PART = "assembly";
 
 // From the glass's front to the highest point on the back once the Pi is fitted
 // (usually the Pi's USB ports). MEASURE THIS and change it before printing.
-stack   = 45;
+stack   = 34;                     // measured on the 9.3" with the Pi fitted (was 45)
+
+// 9.3" only: where the Pi's power plug sticks out past the glass. It leaves through a slot in the
+// bottom wall (the frame hangs with that edge down; the setup's "flip" option turns the picture round).
+// plug_from_tape: along the glass, from the end with the black tape on the screen's back to the
+//                 middle of the plug. plug_z: from the glass's front to the middle of the plug.
+// Leave plug_from_tape at 0 for no slot (then the cable leaves through the small notch).
+plug_from_tape = 97.5;            // measured from a photo of the 9.3" with the Pi fitted
+plug_z  = 19;                     // the Pi's USB-C sits about 19 mm above the glass's front
+plug_w  = 20;                     // slot width: a USB-C plug's grip is about 12 mm wide, plus room for error
 
 /* ---------------------------------------------------------------- each screen */
 is93 = SCREEN == "9.3";
@@ -42,7 +51,7 @@ clr     = 0.4;                    // gap around the glass on every side
 face_t  = 3;        // front plate
 wall    = 3;
 back_t  = 3;
-room    = 3;        // space between the highest point and the back cover
+room    = 2;        // space between the highest point and the back cover
 depth_in = stack + room;          // inside depth, front plate to back cover
 rc      = 3;        // outer corner radius
 ch      = 1.5;      // chamfer on the front outer edge
@@ -69,8 +78,14 @@ boss_d   = is93 ? 8.5 : 9;
 INSERTS  = false;
 insert_d = INSERTS ? 4.0 : 2.6;
 insert_h = INSERTS ? 6 : 12;
+// the plug's x: seen from the front with the plug edge at the bottom, the tape end is on the right,
+// and +x runs to the left (the model is drawn looking from the wall's side)
+has_slot = is93 && plug_from_tape > 0;
+plug_x  = plug_from_tape - glass_w/2;
+function clear_of_slot(x) = !has_slot || abs(x - plug_x) >= plug_w/2 + 8 ? x
+    : (x > plug_x ? plug_x + plug_w/2 + 8 : plug_x - plug_w/2 - 8);
 boss_pos = is93
-    ? [ for (x=[-100, 0, 100], sy=[-1,1]) [x, sy*(H/2-wall-4.0)] ]
+    ? [ for (x=[-100, 0, 100], sy=[-1,1]) [sy < 0 ? clear_of_slot(x) : x, sy*(H/2-wall-4.0)] ]
     : [ for (sx=[-1,1], sy=[-1,1]) [sx*(W/2-wall-3.5), sy*(H/2-wall-3.5)],
         for (sx=[-1,1], sy=[-1,1]) [sx*25, sy*(H/2-wall-3.5)] ];
 
@@ -86,9 +101,10 @@ bump_at   = is93 ? 6.4 : 8;
 bump_d    = is93 ? 2 : 3;
 
 vent_x  = is93 ? [-85, -65, -45, -25, 25, 45, 65, 85] : [-100, -80, -60, -40, 40, 60, 80, 100];
+vent_ok = function (x, sy) !(has_slot && sy < 0 && abs(x - plug_x) < plug_w/2 + 9);
 notch_x = is93 ? 112 : 118;       // where the power cable leaves, bottom edge
 key_y   = is93 ? CH/2 - 18 : CH/2 - 19;    // keyholes, near the top
-key_x   = is93 ? 60 : 70;
+key_x   = is93 ? 85 : 70;          // (9.3": clear of the Pi's network port)
 back_vent_x   = is93 ? [-102:12:102] : [-106:12:106];
 back_vent_len = is93 ? 20 : 26;
 back_vent_gap = is93 ? 0 : 34;   // keep the middle clear (the 10.1" splice goes there)
@@ -132,10 +148,19 @@ module frame() {
         // pilot holes for the turn-button screws (blind: 0.8 mm left at the front)
         for (p = tb_pos) translate([p[0], p[1], 0.8]) cylinder(d=2.5, h=20);
         // vents in the top and bottom walls: air in at the bottom, out at the top
-        for (x = vent_x, sy = [-1, 1])
+        for (x = vent_x, sy = [-1, 1]) if (vent_ok(x, sy))
             translate([x, sy*(H/2-wall/2), D-14]) cube([12, wall+2, 3.2], center=true);
-        // where the power cable leaves (bottom, at the back edge)
-        translate([notch_x, -H/2+wall/2, D-5]) cube([13, wall+2, 10.01], center=true);
+        if (has_slot) {
+            // the Pi's power plug passes through the bottom wall: a slot open to the back edge, round at the end
+            z0 = face_t + plug_z - plug_w/2 + 1;
+            translate([plug_x, -H/2+wall/2, 0]) {
+                translate([0, 0, (z0 + D + 1)/2 + plug_w/4]) cube([plug_w, wall+2, D - z0 + 1 - plug_w/2], center=true);
+                translate([0, 0, z0 + plug_w/2]) rotate([90, 0, 0]) cylinder(d=plug_w, h=wall+2, center=true);
+            }
+        } else {
+            // where the power cable leaves (bottom, at the back edge)
+            translate([notch_x, -H/2+wall/2, D-5]) cube([13, wall+2, 10.01], center=true);
+        }
     }
 }
 

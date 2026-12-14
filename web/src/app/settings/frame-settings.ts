@@ -23,6 +23,8 @@ export class FrameSettings {
   readonly now = Date.now();
   /** The screen: some need their resolution set, which the setup command then does. */
   readonly screen = signal('');
+  /** The frame hangs the other way up (so a plug can leave through the bottom): turn picture and touch round. */
+  readonly flip = signal(false);
   readonly screens = [
     { mode: '', label: 'Waveshare 10.1" (1280×800) or any screen that sets itself' },
     { mode: '1600x600', label: 'Waveshare 9.3" (1600×600)' },
@@ -34,7 +36,7 @@ export class FrameSettings {
   readonly setupCmd = computed(() => {
     const f = this.fresh(), i = this.info();
     if (!f || !i) return '';
-    const mode = this.screen() ? ` ${this.screen()}` : '';
+    const mode = (this.screen() ? ` ${this.screen()}` : '') + (this.flip() ? ' flip' : '');
     return `curl -fsSL -H "X-Frame-Key: ${f.key}" ${i.url}/api/frame/setup.sh | bash -s -- ${f.key}${mode}`;
   });
   readonly frameUrl = computed(() => {

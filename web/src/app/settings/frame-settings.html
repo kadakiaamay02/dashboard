@@ -16,6 +16,10 @@
           <select class="frame-screen" [ngModel]="screen()" (ngModelChange)="screen.set($event)" name="screen">
             @for (o of screens; track o.mode) { <option [value]="o.mode">{{ o.label }}</option> }
           </select>
+          <label class="set-inline frame-flip">
+            <input type="checkbox" name="flip" [ngModel]="flip()" (ngModelChange)="flip.set($event)">
+            It hangs upside down (turn the picture and touch round)
+          </label>
         </li>
         <li>On the Pi behind the screen (Raspberry Pi OS with desktop), open a terminal and run:
           <span class="copyable"><code class="secret">{{ setupCmd() }}</code><button class="btn small" (click)="copy(setupCmd(), 'Command')">Copy</button></span>

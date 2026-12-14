@@ -4,10 +4,13 @@
 #
 # Run it as your normal user (not with sudo) on Raspberry Pi OS with desktop, Bookworm or newer.
 # The dashboard gives you the exact command; it looks like:
-#   curl -fsSL -H "X-Frame-Key: fk_…" https://<dashboard>/api/frame/setup.sh | bash -s -- fk_… [1600x600]
+#   curl -fsSL -H "X-Frame-Key: fk_…" https://<dashboard>/api/frame/setup.sh | bash -s -- fk_… [1600x600] [flip]
 # The optional size forces the screen's resolution, for screens that don't report it themselves
-# (Waveshare's 9.3" 1600x600 is one). Plug the screen into the Pi's HDMI 0, the port next to USB-C.
-# Safe to run again (for a new key, say). To undo:  … | bash -s -- --remove
+# (Waveshare's 9.3" 1600x600 is one). "flip" turns the picture and touch upside down, for a screen
+# that hangs the other way up. Plug the screen into the Pi's HDMI 0, the port next to USB-C.
+# Safe to run again (for a new key, say). To get the newest version with the same key and options:
+#   curl -fsSL -H "X-Frame-Key: $(cat ~/.config/laezy-frame/key)" https://<dashboard>/api/frame/setup.sh | bash -s -- --update
+# To undo:  … | bash -s -- --remove
 set -euo pipefail
 
 URL="__DASHBOARD_URL__"
@@ -25,6 +28,7 @@ fail() { printf '  ✗ %s\n' "$*" >&2; exit 1; }
 if [[ "${1:-}" == "--remove" ]]; then
   say "Removing the wall frame"
   [[ -f "$AUTOSTART" ]] && sed -i "/$MARK/d" "$AUTOSTART"
+  sudo rm -f /etc/udev/rules.d/99-laezy-frame-touch.rules
   for f in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
     [[ -f "$f" ]] && grep -q 'video=HDMI-A-1:' "$f" && sudo sed -i -E 's/ ?video=HDMI-A-1:[^ ]*//' "$f"
   done
@@ -36,9 +40,21 @@ if [[ "${1:-}" == "--remove" ]]; then
 fi
 
 KEY="${1:-}"
-MODE="${2:-}"
+MODE=""
+FLIP=""
+if [[ "$KEY" == "--update" ]]; then   # same key and options as last time, newest launcher
+  KEY="$(cat "$CONF/key" 2>/dev/null || true)"
+  [[ -n "$KEY" ]] || fail "This Pi isn't set up as a frame yet. Run the command from Settings › Wall frame."
+  [[ -f "$CONF/rotate" ]] && FLIP=1
+  set -- "$KEY"
+fi
 [[ "$KEY" =~ ^fk_[A-Za-z0-9_-]+$ ]] || fail "Give the frame key: … | bash -s -- fk_yourkey (Settings › Wall frame makes one)."
-[[ -z "$MODE" || "$MODE" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || fail "The screen size should look like 1600x600."
+for arg in "${@:2}"; do
+  if [[ "$arg" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]]; then MODE="$arg"
+  elif [[ "$arg" == flip ]]; then FLIP=1
+  else fail "Didn't understand \"$arg\". After the key: a screen size like 1600x600, and/or flip."
+  fi
+done
 
 say "Checking the key with $URL"
 code="$(curl -s -o /dev/null -w '%{http_code}' -m 15 -H "X-Frame-Key: $KEY" "$URL/api/frame/screen" || true)"
@@ -62,6 +78,8 @@ if [[ -z "$BROWSER" ]]; then
   if apt-cache show chromium >/dev/null 2>&1; then need+=(chromium); else need+=(chromium-browser); fi
 fi
 command -v wlr-randr >/dev/null || need+=(wlr-randr)
+# wlopm switches only the backlight off at night; without it the screen is switched off altogether
+command -v wlopm >/dev/null || ! apt-cache show wlopm >/dev/null 2>&1 || need+=(wlopm)
 if ((${#need[@]})); then
   sudo apt-get update -qq
   sudo apt-get install -y "${need[@]}"
@@ -73,6 +91,7 @@ say "Saving the key"
 mkdir -p "$CONF"
 chmod 700 "$CONF"
 printf '%s\n' "$URL" > "$CONF/url"
+if [[ -n "$FLIP" ]]; then echo 180 > "$CONF/rotate"; else rm -f "$CONF/rotate"; fi
 ( umask 077; printf '%s\n' "$KEY" > "$CONF/key" )
 ok "$CONF"
 
@@ -90,19 +109,52 @@ BROWSER="$(command -v chromium || command -v chromium-browser)"
 LOG="$CONF/frame.log"
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; tail -n 300 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
 
-output() { wlr-randr 2>/dev/null | awk '/^[^ ]/ { print $1; exit }'; }
+# The real screen: the first HDMI or DSI output. Never NOOP-/HEADLESS-, the virtual screen that
+# Raspberry Pi Connect adds whenever no real screen is switched on.
+output() { wlr-randr 2>/dev/null | awk '/^[^ ]/ && $1 !~ /^(NOOP|HEADLESS)-/ { print $1; exit }'; }
+enabled() { wlr-randr 2>/dev/null | awk -v o="$1" '/^[^ ]/ { cur = $1 } cur == o && /Enabled:/ { print $2; exit }'; }
+powered() { wlopm 2>/dev/null | awk -v o="$1" '$1 == o { print $2; exit }'; }
+ROTATE="$(cat "$CONF/rotate" 2>/dev/null || echo normal)"   # 180 when the frame hangs the other way up
+
+turn() {   # put the picture the right way round (the setup's "flip" option)
+  local out
+  out="$(output)"
+  [[ -n "$out" && "$ROTATE" != normal ]] && wlr-randr --output "$out" --transform "$ROTATE"
+}
+
+state() {   # on or off, as the screen really is right now
+  local out="$1"
+  [[ "$(enabled "$out")" == yes ]] || { echo off; return; }
+  command -v wlopm >/dev/null && [[ "$(powered "$out")" == off ]] && { echo off; return; }
+  echo on
+}
+
+set_screen() {
+  local out="$1" want="$2"
+  if [[ "$want" == on ]]; then
+    [[ "$(enabled "$out")" == yes ]] || wlr-randr --output "$out" --on --transform "$ROTATE" || return 1
+    if command -v wlopm >/dev/null; then wlopm --on "$out" || return 1; fi
+  elif command -v wlopm >/dev/null; then
+    # Only the backlight goes off: the screen stays in the desktop, so nothing moves to a virtual one.
+    wlopm --off "$out" || return 1
+  else
+    wlr-randr --output "$out" --off || return 1
+  fi
+}
 
 screen_loop() {
-  local now=on want out
+  local want out
   while sleep 60; do
     want="$(curl -fsS -m 10 -H "X-Frame-Key: $KEY" "$URL/api/frame/screen" 2>/dev/null | tr -d '[:space:]')"
     [[ "$want" == on || "$want" == off ]] || continue      # dashboard not reachable: leave the screen as it is
-    [[ "$want" == "$now" ]] && continue
     out="$(output)"
-    [[ -n "$out" ]] || continue
-    if wlr-randr --output "$out" "--$want"; then
+    [[ -n "$out" ]] || continue                            # no real screen plugged in
+    # Compared with how the screen really is, every minute, so a screen that didn't wake is tried again.
+    [[ "$(state "$out")" == "$want" ]] && continue
+    if set_screen "$out" "$want" && [[ "$(state "$out")" == "$want" ]]; then
       log "screen $want ($out)"
-      now="$want"
+    else
+      log "screen $want ($out) didn't work, trying again in a minute"
     fi
   done
 }
@@ -123,6 +175,7 @@ browser_loop() {
   done
 }
 
+turn
 screen_loop &
 trap 'kill $(jobs -p) 2>/dev/null; exit' TERM INT
 browser_loop
@@ -143,6 +196,17 @@ if command -v raspi-config >/dev/null; then
   sudo raspi-config nonint do_blanking 1 && ok "the screen doesn't blank by itself (night hours do that)"
 else
   echo "  ! raspi-config isn't here. Set the Pi to sign in to the desktop by itself, and turn screen blanking off."
+fi
+
+say "Turning the picture"
+if [[ -n "$FLIP" ]]; then
+  # touch has to turn with the picture: libinput's calibration matrix for 180 degrees
+  echo 'ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="-1 0 1 0 -1 1"' \
+    | sudo tee /etc/udev/rules.d/99-laezy-frame-touch.rules >/dev/null
+  ok "upside down (picture and touch)"
+else
+  sudo rm -f /etc/udev/rules.d/99-laezy-frame-touch.rules
+  ok "the normal way up"
 fi
 
 if [[ -n "$MODE" ]]; then

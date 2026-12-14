@@ -615,3 +615,4 @@ code.secret { font-size: 11.5px; }
 .frame-fresh .copyable { max-width: 100%; margin-left: 0; }
 .frame-fresh code { overflow-wrap: anywhere; max-width: 100%; }
 .frame-fresh .frame-screen { display: block; margin-top: 6px; max-width: 100%; }
+.frame-fresh .frame-flip { display: flex; margin-top: 8px; }
